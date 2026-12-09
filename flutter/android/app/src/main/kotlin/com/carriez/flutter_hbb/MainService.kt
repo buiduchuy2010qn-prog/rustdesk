@@ -63,17 +63,28 @@ const val VIDEO_KEY_FRAME_RATE = 30
 
 class MainService : Service() {
 
+    private val wakeLockSync = Any()
+
+    private fun wakeScreenBriefly() {
+        synchronized(wakeLockSync) {
+            try {
+                if (wakeLock.isHeld) {
+                    wakeLock.release()
+                }
+                wakeLock.acquire(5000)
+            } catch (e: Exception) {
+                Log.w(logTag, "wakeScreenBriefly failed: ${e.message}")
+            }
+        }
+    }
+
     @Keep
     @RequiresApi(Build.VERSION_CODES.N)
     fun rustPointerInput(kind: Int, mask: Int, x: Int, y: Int) {
         // turn on screen with LEFT_DOWN when screen off
         if (!powerManager.isInteractive && (kind == 0 || mask == LEFT_DOWN)) {
-            if (wakeLock.isHeld) {
-                Log.d(logTag, "Turn on Screen, WakeLock release")
-                wakeLock.release()
-            }
-            Log.d(logTag,"Turn on Screen")
-            wakeLock.acquire(5000)
+            Log.d(logTag, "Turn on Screen")
+            wakeScreenBriefly()
         } else {
             when (kind) {
                 0 -> { // touch
@@ -92,10 +103,7 @@ class MainService : Service() {
     @RequiresApi(Build.VERSION_CODES.N)
     fun rustKeyEventInput(input: ByteArray) {
         if (!powerManager.isInteractive) {
-            if (wakeLock.isHeld) {
-                wakeLock.release()
-            }
-            wakeLock.acquire(5000)
+            wakeScreenBriefly()
         }
         InputService.ctx?.onKeyEvent(input)
     }

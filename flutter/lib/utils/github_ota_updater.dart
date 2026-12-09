@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 const String kOtaRepoOwner = 'buiduchuy2010qn-prog';
 const String kOtaRepoName = 'rustdesk';
 // Automatically stamped by .github/workflows/custom-build.yml during CI build.
-const String kCurrentOtaTag = '1.5.6';
+const String kCurrentOtaTag = '1.5.7';
 
 class GithubOtaRelease {
   final String tagName;
@@ -44,6 +44,7 @@ class GithubOtaRelease {
 class GithubOtaUpdater {
   static bool _startupScheduled = false;
   static bool _checking = false;
+  static bool _downloading = false;
 
   static String get currentTag => kCurrentOtaTag;
 
@@ -159,7 +160,7 @@ class GithubOtaUpdater {
   /// that ships a matching binary for the current OS (APK for Android, EXE for Windows).
   static Future<GithubOtaRelease?> fetchLatestRelease() async {
     final uri = Uri.parse(
-        'https://api.github.com/repos/$kOtaRepoOwner/$kOtaRepoName/releases?per_page=15');
+        'https://api.github.com/repos/$kOtaRepoOwner/$kOtaRepoName/releases?per_page=30');
     final resp = await http.get(
       uri,
       headers: {
@@ -302,169 +303,214 @@ class GithubOtaUpdater {
     BuildContext context,
     GithubOtaRelease release,
   ) async {
-    await cleanupLeftoverInstallers();
-
-    String? targetDir;
-    if (isAndroid) {
-      targetDir = await gFFI.invokeMethodWithResult<String>('ota_get_cache_dir');
-    } else if (isWindows) {
-      final dir = _windowsOtaDir();
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-      targetDir = dir.path;
-    }
-    if (targetDir == null || targetDir.isEmpty) {
-      showToast('Không thể chuẩn bị thư mục tạm OTA.');
+    if (_downloading) {
+      showToast('Đang tải bản cập nhật OTA...');
       return;
     }
-
-    final finalFileName =
-        isAndroid ? 'rustdesk-ota-update.apk' : 'rustdesk-ota-update.exe';
-    final finalPath = p.join(targetDir, finalFileName);
-    final tmpPath = '$finalPath.tmp';
-
-    var cancelled = false;
-    var receivedBytes = 0;
-    final totalBytes = release.assetSize;
-    var statusText = 'Đang tải bản cập nhật...';
-    StateSetter? dialogSetState;
-    http.Client? client;
-
-    if (!context.mounted) return;
-    bool dialogOpen = true;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setState) {
-            dialogSetState = setState;
-            final progress =
-                totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
-            final pct = progress != null ? '${(progress * 100).toStringAsFixed(0)}%' : '';
-            return AlertDialog(
-              title: Text('Cập nhật OTA ${release.tagName}'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(statusText),
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(value: progress),
-                  const SizedBox(height: 8),
-                  Text(
-                    totalBytes > 0
-                        ? '${_formatBytes(receivedBytes)} / ${_formatBytes(totalBytes)}  $pct'
-                        : _formatBytes(receivedBytes),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    cancelled = true;
-                    client?.close();
-                    if (dialogOpen && Navigator.of(ctx).canPop()) {
-                      dialogOpen = false;
-                      Navigator.of(ctx).pop();
-                    }
-                  },
-                  child: const Text('Hủy'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    ).then((_) {
-      dialogOpen = false;
-    });
-
-    final tmpFile = File(tmpPath);
-    IOSink? sink;
+    _downloading = true;
     try {
-      client = http.Client();
-      final req = http.Request('GET', Uri.parse(release.downloadUrl));
-      req.headers['User-Agent'] = 'RustDesk-Huy-OTA/$kCurrentOtaTag';
-      final streamed = await client.send(req).timeout(const Duration(seconds: 30));
-      if (streamed.statusCode != 200) {
-        throw Exception('HTTP ${streamed.statusCode}');
-      }
-      sink = tmpFile.openWrite();
-      var lastUiTick = DateTime.now().millisecondsSinceEpoch;
-      await for (final chunk in streamed.stream) {
-        if (cancelled) break;
-        sink.add(chunk);
-        receivedBytes += chunk.length;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        if (now - lastUiTick >= 100) {
-          lastUiTick = now;
-          dialogSetState?.call(() {});
-        }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (cancelled) {
+      // Check Android "Install unknown apps" permission BEFORE downloading 28+ MB.
+      if (isAndroid) {
         try {
-          if (await tmpFile.exists()) await tmpFile.delete();
+          final permStatus = await gFFI
+              .invokeMethodWithResult<String>('ota_ensure_install_permission');
+          if (permStatus == 'need_permission') {
+            showToast(
+                'Hãy bật "Cho phép từ nguồn này" cho RustDesk rồi bấm Cập nhật đè lại.');
+            return;
+          }
         } catch (_) {}
+      }
+
+      await cleanupLeftoverInstallers();
+
+      String? targetDir;
+      if (isAndroid) {
+        targetDir =
+            await gFFI.invokeMethodWithResult<String>('ota_get_cache_dir');
+      } else if (isWindows) {
+        final dir = _windowsOtaDir();
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
+        }
+        targetDir = dir.path;
+      }
+      if (targetDir == null || targetDir.isEmpty) {
+        showToast('Không thể chuẩn bị thư mục tạm OTA.');
         return;
       }
 
-      if (totalBytes > 0 && receivedBytes != totalBytes) {
-        throw Exception('Kích thước tệp tải về không khớp ($receivedBytes / $totalBytes)');
+      final finalFileName =
+          isAndroid ? 'rustdesk-ota-update.apk' : 'rustdesk-ota-update.exe';
+      final finalPath = p.join(targetDir, finalFileName);
+      final tmpPath = '$finalPath.tmp';
+
+      var cancelled = false;
+      var receivedBytes = 0;
+      final totalBytes = release.assetSize;
+      var statusText = 'Đang tải bản cập nhật...';
+      StateSetter? dialogSetState;
+      BuildContext? progressDialogCtx;
+      http.Client? client;
+
+      if (!context.mounted) return;
+      var dialogOpen = true;
+
+      void safeSetDialogState(VoidCallback fn) {
+        if (!dialogOpen || cancelled) return;
+        if (progressDialogCtx != null && !progressDialogCtx!.mounted) return;
+        try {
+          dialogSetState?.call(fn);
+        } catch (_) {}
       }
 
-      final finalFile = File(finalPath);
-      if (await finalFile.exists()) {
-        await finalFile.delete();
+      void closeProgressDialog() {
+        if (!dialogOpen) return;
+        dialogOpen = false;
+        dialogSetState = null;
+        final dCtx = progressDialogCtx;
+        progressDialogCtx = null;
+        if (dCtx != null && dCtx.mounted && Navigator.of(dCtx).canPop()) {
+          Navigator.of(dCtx).pop();
+        }
       }
-      await tmpFile.rename(finalPath);
 
-      dialogSetState?.call(() {
-        statusText = 'Đang khởi chạy cài đặt đè...';
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          progressDialogCtx = ctx;
+          return StatefulBuilder(
+            builder: (ctx, setState) {
+              dialogSetState = setState;
+              final progress = totalBytes > 0
+                  ? (receivedBytes / totalBytes).clamp(0.0, 1.0)
+                  : null;
+              final pct = progress != null
+                  ? '${(progress * 100).toStringAsFixed(0)}%'
+                  : '';
+              return AlertDialog(
+                title: Text('Cập nhật OTA ${release.tagName}'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(statusText),
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(value: progress),
+                    const SizedBox(height: 8),
+                    Text(
+                      totalBytes > 0
+                          ? '${_formatBytes(receivedBytes)} / ${_formatBytes(totalBytes)}  $pct'
+                          : _formatBytes(receivedBytes),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      cancelled = true;
+                      client?.close();
+                      closeProgressDialog();
+                    },
+                    child: const Text('Hủy'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ).then((_) {
+        dialogOpen = false;
+        dialogSetState = null;
+        progressDialogCtx = null;
       });
 
-      if (isAndroid) {
-        final installRes =
-            await gFFI.invokeMethodWithResult<String>('ota_install_apk', finalPath);
-        if (dialogOpen && context.mounted && Navigator.of(context).canPop()) {
-          dialogOpen = false;
-          Navigator.of(context).pop();
-        }
-        if (installRes == 'need_permission') {
-          showToast(
-              'Hãy bật "Cho phép từ nguồn này" cho RustDesk rồi bấm Cập nhật đè lại.');
-        } else if (installRes == 'started') {
-          showToast('Đang mở trình cài đặt đè — APK sẽ tự xóa sau khi cài xong!');
-        } else {
-          await cleanupLeftoverInstallers();
-          showToast('Không thể mở trình cài đặt APK ($installRes).');
-        }
-      } else if (isWindows) {
-        await _applyWindowsOverwriteAndSelfClean(finalPath);
-      }
-    } catch (e) {
-      debugPrint('OTA download/install failed: $e');
+      final tmpFile = File(tmpPath);
+      IOSink? sink;
       try {
-        await sink?.close();
-      } catch (_) {}
-      try {
-        if (await tmpFile.exists()) await tmpFile.delete();
-      } catch (_) {}
-      if (dialogOpen && context.mounted && Navigator.of(context).canPop()) {
-        dialogOpen = false;
-        Navigator.of(context).pop();
-      }
-      if (!cancelled) {
-        showToast('Tải/cài cập nhật OTA thất bại: $e');
+        client = http.Client();
+        final req = http.Request('GET', Uri.parse(release.downloadUrl));
+        req.headers['User-Agent'] = 'RustDesk-Huy-OTA/$kCurrentOtaTag';
+        final streamed =
+            await client.send(req).timeout(const Duration(seconds: 30));
+        if (streamed.statusCode != 200) {
+          throw Exception('HTTP ${streamed.statusCode}');
+        }
+        sink = tmpFile.openWrite();
+        var lastUiTick = DateTime.now().millisecondsSinceEpoch;
+        await for (final chunk in streamed.stream) {
+          if (cancelled) break;
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastUiTick >= 100) {
+            lastUiTick = now;
+            safeSetDialogState(() {});
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
+        if (cancelled) {
+          try {
+            if (await tmpFile.exists()) await tmpFile.delete();
+          } catch (_) {}
+          return;
+        }
+
+        if (totalBytes > 0 && receivedBytes != totalBytes) {
+          throw Exception(
+              'Kích thước tệp tải về không khớp ($receivedBytes / $totalBytes)');
+        }
+
+        final finalFile = File(finalPath);
+        if (await finalFile.exists()) {
+          await finalFile.delete();
+        }
+        await tmpFile.rename(finalPath);
+
+        safeSetDialogState(() {
+          statusText = 'Đang khởi chạy cài đặt đè...';
+        });
+
+        if (isAndroid) {
+          final installRes = await gFFI.invokeMethodWithResult<String>(
+              'ota_install_apk', finalPath);
+          closeProgressDialog();
+          if (installRes == 'need_permission') {
+            showToast(
+                'Hãy bật "Cho phép từ nguồn này" cho RustDesk rồi bấm Cập nhật đè lại.');
+          } else if (installRes == 'started') {
+            showToast(
+                'Đang mở trình cài đặt đè — APK sẽ tự xóa sau khi cài xong!');
+          } else {
+            await cleanupLeftoverInstallers();
+            showToast('Không thể mở trình cài đặt APK ($installRes).');
+          }
+        } else if (isWindows) {
+          closeProgressDialog();
+          await _applyWindowsOverwriteAndSelfClean(finalPath);
+        }
+      } catch (e) {
+        debugPrint('OTA download/install failed: $e');
+        try {
+          await sink?.close();
+        } catch (_) {}
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+        closeProgressDialog();
+        if (!cancelled) {
+          showToast('Tải/cài cập nhật OTA thất bại: $e');
+        }
+      } finally {
+        client?.close();
       }
     } finally {
-      client?.close();
+      _downloading = false;
     }
   }
 
@@ -475,53 +521,33 @@ class GithubOtaUpdater {
     final otaDir = _windowsOtaDir();
     final scriptPath = p.join(otaDir.path, 'apply_ota_update.cmd');
     final isInstalled = bind.mainIsInstalled();
-    final currentExe = Platform.resolvedExecutable;
     final currentPid = pid;
-    final inTemp = currentExe
-        .toLowerCase()
-        .startsWith(Directory.systemTemp.path.toLowerCase());
+    final safeDownloadedExe = downloadedExePath.replaceAll('%', '%%');
+    final launchArgs = isInstalled ? ' --update' : '';
 
-    final String scriptContent;
-    if (isInstalled) {
-      // Installed mode: invoke --update on the new self-extracting binary to overwrite
-      // C:\Program Files\RustDesk, then delete downloaded EXE and self-delete this script.
-      scriptContent = '@echo off\r\n'
-          'setlocal\r\n'
-          'timeout /t 2 /nobreak >nul\r\n'
-          'start /wait "" "$downloadedExePath" --update\r\n'
-          'timeout /t 3 /nobreak >nul\r\n'
-          'del /f /q "$downloadedExePath" >nul 2>&1\r\n'
-          '(goto) 2>nul & del /f /q "%~f0"\r\n';
-    } else if (!inTemp) {
-      // Standalone non-temp portable binary: wait for PID exit, overwrite EXE in-place,
-      // relaunch, then delete downloaded EXE and self-delete this script.
-      scriptContent = '@echo off\r\n'
-          'setlocal\r\n'
-          ':waitloop\r\n'
-          'tasklist /FI "PID eq $currentPid" 2>nul | find "$currentPid" >nul\r\n'
-          'if not errorlevel 1 (\r\n'
-          '  timeout /t 1 /nobreak >nul\r\n'
-          '  goto waitloop\r\n'
-          ')\r\n'
-          'copy /y "$downloadedExePath" "$currentExe" >nul\r\n'
-          'if errorlevel 1 (\r\n'
-          '  timeout /t 2 /nobreak >nul\r\n'
-          '  copy /y "$downloadedExePath" "$currentExe" >nul\r\n'
-          ')\r\n'
-          'start "" "$currentExe"\r\n'
-          'timeout /t 2 /nobreak >nul\r\n'
-          'del /f /q "$downloadedExePath" >nul 2>&1\r\n'
-          '(goto) 2>nul & del /f /q "%~f0"\r\n';
-    } else {
-      // Extracted self-extracting portable session: launch the new self-extracting EXE
-      // and delete the temporary download once it exits (plus startup cleanup fallback).
-      scriptContent = '@echo off\r\n'
-          'setlocal\r\n'
-          'timeout /t 1 /nobreak >nul\r\n'
-          'start /wait "" "$downloadedExePath"\r\n'
-          'del /f /q "$downloadedExePath" >nul 2>&1\r\n'
-          '(goto) 2>nul & del /f /q "%~f0"\r\n';
-    }
+    // Notes:
+    // - `chcp 65001 >nul` ensures UTF-8 paths (e.g. Vietnamese Windows usernames) resolve cleanly.
+    // - `ping -n 2 127.0.0.1 >nul` is used instead of `timeout /t` because `timeout` fails
+    //   immediately when launched detached without a console stdin.
+    // - Both installed (`--update`) and portable (self-extracting to %LOCALAPPDATA%\RustDesk)
+    //   run the downloaded self-extracting EXE directly, then delete it and self-delete the script.
+    final scriptContent = '@echo off\r\n'
+        'chcp 65001 >nul\r\n'
+        'setlocal\r\n'
+        'set /a tries=0\r\n'
+        ':waitloop\r\n'
+        'set /a tries+=1\r\n'
+        'if %tries% GTR 25 goto runupdate\r\n'
+        'tasklist /FI "PID eq $currentPid" /NH 2>nul | findstr /R /C:" $currentPid " >nul\r\n'
+        'if not errorlevel 1 (\r\n'
+        '  ping -n 2 127.0.0.1 >nul\r\n'
+        '  goto waitloop\r\n'
+        ')\r\n'
+        ':runupdate\r\n'
+        'start /wait "" "$safeDownloadedExe"$launchArgs\r\n'
+        'ping -n 3 127.0.0.1 >nul\r\n'
+        'del /f /q "$safeDownloadedExe" >nul 2>&1\r\n'
+        '(goto) 2>nul & del /f /q "%~f0"\r\n';
 
     await File(scriptPath).writeAsString(scriptContent, flush: true);
     showToast('Đang cài đè bản mới và sẽ tự xóa file tạm...');

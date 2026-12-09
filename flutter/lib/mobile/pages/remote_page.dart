@@ -636,6 +636,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void _toggleTouchMouseQuick() {
     gFFI.ffiModel.toggleTouchMode();
     final isTouch = gFFI.ffiModel.touchMode;
+    if (isTouch) {
+      gFFI.inputModel.setRelativeMouseMode(false);
+    }
     bind.mainSetLocalOption(
         key: kOptionTouchMode, value: isTouch ? 'Y' : 'N');
     setState(() {});
@@ -653,6 +656,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget _buildQuickShortcutBar() {
     if (!_showQuickShortcuts ||
+        _showGestureHelp ||
+        keyboardVisibilityController.isVisible ||
         !gFFI.ffiModel.keyboard ||
         gFFI.ffiModel.viewOnly ||
         gFFI.ffiModel.isPeerAndroid) {
@@ -708,7 +713,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               chip(isMac ? 'Cmd+V' : 'Ctrl+V', () => sendPrompt(isMac, 'VK_V')),
               chip(isMac ? 'Cmd+Z' : 'Ctrl+Z', () => sendPrompt(isMac, 'VK_Z')),
               chip('Alt+Tab', _sendAltTab),
-              chip(isMac ? 'Cmd' : 'Win', () => inputModel.inputKey('Meta_L')),
+              chip(isMac ? 'Cmd' : 'Win', () => inputModel.inputKey('Meta')),
               chip('R-Click', () => inputModel.tap(MouseButtons.right)),
               chip('Cuộn ↑', () => inputModel.scroll(1)),
               chip('Cuộn ↓', () => inputModel.scroll(-1)),
@@ -820,9 +825,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                         : Colors.white,
                                     icon: const Icon(
                                         Icons.keyboard_command_key_rounded),
-                                    onPressed: () => setState(() =>
-                                        _showQuickShortcuts =
-                                            !_showQuickShortcuts),
+                                    onPressed: () => setState(() {
+                                      _showQuickShortcuts = !_showQuickShortcuts;
+                                      if (_showQuickShortcuts) {
+                                        _showGestureHelp = false;
+                                      }
+                                    }),
                                   ),
                                   if (bind.mainGetBuildinOption(
                                           key:
@@ -873,9 +881,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                         icon: Icon(gFFI.ffiModel.touchMode
                                             ? Icons.touch_app
                                             : Icons.mouse),
-                                        onPressed: () => setState(() =>
-                                            _showGestureHelp =
-                                                !_showGestureHelp),
+                                        onPressed: () => setState(() {
+                                          _showGestureHelp = !_showGestureHelp;
+                                          if (_showGestureHelp) {
+                                            _showQuickShortcuts = false;
+                                          }
+                                        }),
                                       ),
                                     ),
                                   ],
@@ -1189,6 +1200,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             controller: ScrollController(),
             padding: EdgeInsets.symmetric(vertical: 10),
             child: GestureHelp(
+              key: ValueKey(
+                  'gh_${gFFI.ffiModel.touchMode}_${gFFI.ffiModel.virtualMouseMode.showVirtualMouse}'),
               touchMode: gFFI.ffiModel.touchMode,
               onTouchModeChange: (t) {
                 gFFI.ffiModel.toggleTouchMode();

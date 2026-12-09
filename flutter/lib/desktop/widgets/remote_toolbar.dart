@@ -1018,8 +1018,10 @@ class _DeviceAdaptiveQuickBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      // Subscribe to peer info initialization so adaptive tools switch as soon as peer OS is known.
-      final _ = ffi.ffiModel.pi.isSet.value;
+      // Wait for peer info initialization so adaptive tools never flash wrong-OS controls.
+      if (!ffi.ffiModel.pi.isSet.value) {
+        return const Offstage();
+      }
       final ffiModel = ffi.ffiModel;
       if (ffiModel.viewOnly || !ffiModel.keyboard) {
         return const Offstage();
@@ -1110,11 +1112,23 @@ class _LowLatency4GButton extends StatefulWidget {
 
 class _LowLatency4GButtonState extends State<_LowLatency4GButton> {
   final RxBool _lowLatencyOn = false.obs;
+  Worker? _piSetWorker;
 
   @override
   void initState() {
     super.initState();
     _syncCurrentQuality();
+    _piSetWorker = ever(widget.ffi.ffiModel.pi.isSet, (bool isSet) {
+      if (isSet) {
+        _syncCurrentQuality();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _piSetWorker?.dispose();
+    super.dispose();
   }
 
   Future<void> _syncCurrentQuality() async {

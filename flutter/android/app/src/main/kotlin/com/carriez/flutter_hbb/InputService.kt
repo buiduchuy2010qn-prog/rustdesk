@@ -242,37 +242,14 @@ class InputService : AccessibilityService() {
             if (mouseY < WHEEL_STEP) {
                 return
             }
-            val path = Path()
-            path.moveTo(mouseX.toFloat(), mouseY.toFloat())
-            path.lineTo(mouseX.toFloat(), (mouseY - WHEEL_STEP).toFloat())
-            val stroke = GestureDescription.StrokeDescription(
-                path,
-                0,
-                WHEEL_DURATION
-            )
-            val builder = GestureDescription.Builder()
-            builder.addStroke(stroke)
-            wheelActionsQueue.offer(builder.build())
-            consumeWheelActions()
-
+            enqueueWheelSwipe(mouseX, mouseY, mouseY - WHEEL_STEP)
         }
 
         if (mask == WHEEL_UP) {
             if (mouseY < WHEEL_STEP) {
                 return
             }
-            val path = Path()
-            path.moveTo(mouseX.toFloat(), mouseY.toFloat())
-            path.lineTo(mouseX.toFloat(), (mouseY + WHEEL_STEP).toFloat())
-            val stroke = GestureDescription.StrokeDescription(
-                path,
-                0,
-                WHEEL_DURATION
-            )
-            val builder = GestureDescription.Builder()
-            builder.addStroke(stroke)
-            wheelActionsQueue.offer(builder.build())
-            consumeWheelActions()
+            enqueueWheelSwipe(mouseX, mouseY, mouseY + WHEEL_STEP)
         }
     }
 
@@ -334,16 +311,23 @@ class InputService : AccessibilityService() {
             g
         }
         if (nextGesture != null) {
-            dispatchGesture(nextGesture, null, null)
-            timer.purge()
-            timer.schedule(object : TimerTask() {
-                override fun run() {
-                    synchronized(wheelActionsQueue) {
-                        isWheelActionsPolling = false
+            try {
+                dispatchGesture(nextGesture, null, null)
+                timer.purge()
+                timer.schedule(object : TimerTask() {
+                    override fun run() {
+                        synchronized(wheelActionsQueue) {
+                            isWheelActionsPolling = false
+                        }
+                        consumeWheelActions()
                     }
-                    consumeWheelActions()
+                }, WHEEL_DURATION + WHEEL_GAP_MS)
+            } catch (e: Exception) {
+                Log.w(logTag, "consumeWheelActions failed: ${e.message}")
+                synchronized(wheelActionsQueue) {
+                    isWheelActionsPolling = false
                 }
-            }, WHEEL_DURATION + WHEEL_GAP_MS)
+            }
         }
     }
 
@@ -509,7 +493,7 @@ class InputService : AccessibilityService() {
                 return
             } else if (tryHandlePowerKeyEvent(event)) {
                 return
-            } else if (tryHandleSystemNavKeyEvent(event)) {
+            } else if (tryHandleSystemNavKeyEvent(event, keyEvent.getPress())) {
                 return
             }
         }
@@ -590,7 +574,7 @@ class InputService : AccessibilityService() {
         return false
     }
 
-    private fun tryHandleSystemNavKeyEvent(event: KeyEventAndroid): Boolean {
+    private fun tryHandleSystemNavKeyEvent(event: KeyEventAndroid, isPress: Boolean): Boolean {
         val action = when (event.keyCode) {
             KeyEventAndroid.KEYCODE_BACK -> GLOBAL_ACTION_BACK
             KeyEventAndroid.KEYCODE_HOME -> GLOBAL_ACTION_HOME
@@ -605,7 +589,7 @@ class InputService : AccessibilityService() {
             }
             else -> return false
         }
-        if (event.action == KeyEventAndroid.ACTION_UP) {
+        if (event.action == KeyEventAndroid.ACTION_UP || isPress) {
             performGlobalAction(action)
         }
         return true

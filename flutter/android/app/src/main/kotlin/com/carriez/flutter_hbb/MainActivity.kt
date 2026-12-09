@@ -58,6 +58,8 @@ class MainActivity : FlutterActivity() {
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
     private val otaPendingCleanupPrefKey = "ota_pending_apk_cleanup"
+    private val otaCleanupHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val otaCleanupRunnable = Runnable { cleanupOtaApks() }
     private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
@@ -107,9 +109,8 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
         if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                cleanupOtaApks()
-            }, 3000L)
+            otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
+            otaCleanupHandler.postDelayed(otaCleanupRunnable, 3000L)
         }
         val inputPer = InputService.isOpen
         activity.runOnUiThread {
@@ -265,6 +266,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
         documentPicker.close()
         Log.e(logTag, "onDestroy")
         // The process can outlive the UI whenever something keeps it alive:
@@ -685,10 +687,30 @@ class MainActivity : FlutterActivity() {
                 "on_voice_call_closed" -> {
                     onVoiceCallClosed()
                 }
+                "ota_ensure_install_permission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                        val permIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(permIntent)
+                        result.success("need_permission")
+                    } else {
+                        result.success("granted")
+                    }
+                }
                 "ota_get_cache_dir" -> {
+                    otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
+                    val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
+                    if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
+                        prefs.edit().putBoolean(otaPendingCleanupPrefKey, false).apply()
+                    }
                     result.success(getOtaCacheDir().absolutePath)
                 }
                 "ota_cleanup" -> {
+                    otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
                     cleanupOtaApks()
                     result.success(true)
                 }

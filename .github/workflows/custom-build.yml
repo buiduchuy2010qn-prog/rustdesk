@@ -63,7 +63,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/* ]]; then
             RAW_TAG="${GITHUB_REF#refs/tags/}"
             APP_VER="${RAW_TAG#v}"
-            TAG="${APP_VER}"
+            TAG="${RAW_TAG}"
             B_AND="true"
             B_WIN="true"
             PUB="true"
@@ -531,11 +531,11 @@ jobs:
           body: |
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
-            ### Điểm nổi bật trong bản build này
-            - **Chuột ảo đầy đủ 1 chạm trên Android (trái / phải / con lăn lên xuống):** Thêm nút bật nhanh **Chuột ảo đầy đủ** ngay thanh đáy, khôi phục chạm 1 lần vào biểu tượng Chuột/Chạm để mở đủ bảng tùy chỉnh *Mouse/Touch + Show virtual mouse + Kích thước chuột + Joystick*, và thêm nút **Cuộn ↑ / Cuộn ↓** nhanh trên dãy phím tắt nổi.
+            ### Điểm nổi bật & sửa lỗi trong bản build này
+            - **Sửa phím tắt & Chuột ảo đầy đủ trên Android:** Sửa phím `Win`/`Cmd` (ánh xạ chuẩn `Meta`), đồng bộ tức thì trạng thái bảng Chuột/Chạm & tự thoát *Relative mouse mode* khi chuyển sang Chế độ chạm, chống đè thanh phím tắt nhanh với bàn phím ảo/bảng cử chỉ.
+            - **Sửa OTA cài đè Windows & Android ổn định:** Sửa script Windows hỗ trợ đường dẫn tiếng Việt (`chcp 65001`), chờ PID an toàn trong tiến trình nền, cập nhật đúng bản Portable tự giải nén + tự xóa tệp tạm; Android kiểm tra quyền cài đặt *trước khi tải* tránh tốn 4G, chặn crash khi bấm Hủy, chống race xóa nhầm tệp đang tải và quét tới 30 bản phát hành gần nhất.
+            - **Gia cố dịch vụ nền Android & thanh công cụ PC:** Đồng bộ hóa `WakeLock` chống crash `WakeLock under-locked`, chống treo hàng đợi cuộn chuột (`InputService`) & hỗ trợ phím nhấn đơn (`press = true`), ẩn nháy sai nút trước khi nhận diện OS máy đích và đồng bộ chuẩn nút **4G Low-Latency** trên PC.
             - **Lõi Rust tối ưu độ trễ & 4G:** Cửa sổ Relay fallback nhanh (`1.2s`), retry đục lỗ 4G (`1.8s / 3.0s / 4.5s`), giới hạn timeout P2P thông minh.
-            - **PC ↔ Android mượt hơn & thanh công cụ thích ứng thiết bị:** Nâng ưu tiên luồng quay màn hình Android (`THREAD_PRIORITY_DISPLAY`), sửa vùng chết cuộn chuột, chế độ **4G Low-Latency** 1 chạm.
-            - **Cập nhật OTA cài đè thông minh + tự xóa file tạm:** Đánh số phiên bản chuẩn `1.5.6 → 1.5.7 → 1.5.8…`, ký cố định cùng khóa Release để cài đè không mất dữ liệu, tự tìm đúng bản mới nhất theo từng nền tảng và tự xóa sạch file `.apk` / `.exe` sau khi cài xong.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
