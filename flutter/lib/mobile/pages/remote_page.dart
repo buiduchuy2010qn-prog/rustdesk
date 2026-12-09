@@ -710,6 +710,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               chip('Alt+Tab', _sendAltTab),
               chip(isMac ? 'Cmd' : 'Win', () => inputModel.inputKey('Meta_L')),
               chip('R-Click', () => inputModel.tap(MouseButtons.right)),
+              chip('Cuộn ↑', () => inputModel.scroll(1)),
+              chip('Cuộn ↓', () => inputModel.scroll(-1)),
               chip('Del', () => inputModel.inputKey('VK_DELETE')),
               chip('Enter', () => inputModel.inputKey('VK_RETURN')),
               chip('', () => inputModel.inputKey('VK_LEFT'),
@@ -825,20 +827,58 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                   if (bind.mainGetBuildinOption(
                                           key:
                                               kOptionHideToolbarKeyboardSettings) !=
-                                      'Y')
+                                      'Y') ...[
+                                    AnimatedBuilder(
+                                      animation:
+                                          gFFI.ffiModel.virtualMouseMode,
+                                      builder: (ctx, _) {
+                                        final active = gFFI.ffiModel
+                                            .virtualMouseMode.showVirtualMouse;
+                                        return IconButton(
+                                          tooltip: active
+                                              ? 'Chuột ảo đầy đủ (lăn lên/xuống): BẬT'
+                                              : 'Bật chuột ảo đầy đủ (trái/phải/lăn lên xuống)',
+                                          color: active
+                                              ? Colors.cyanAccent
+                                              : Colors.white,
+                                          icon: const Icon(
+                                              Icons.ads_click_rounded),
+                                          onPressed: () async {
+                                            await gFFI.ffiModel.virtualMouseMode
+                                                .toggleVirtualMouse();
+                                            final nowOn = gFFI
+                                                .ffiModel
+                                                .virtualMouseMode
+                                                .showVirtualMouse;
+                                            if (!nowOn) {
+                                              gFFI.inputModel
+                                                  .setRelativeMouseMode(false);
+                                            }
+                                            setState(() {});
+                                            showToast(nowOn
+                                                ? 'Chuột ảo đầy đủ (lăn lên/xuống): BẬT'
+                                                : 'Chuột ảo đầy đủ: TẮT');
+                                          },
+                                        );
+                                      },
+                                    ),
                                     GestureDetector(
-                                      onLongPress: () => setState(() =>
-                                          _showGestureHelp = !_showGestureHelp),
+                                      onLongPress: _toggleTouchMouseQuick,
                                       child: IconButton(
                                         tooltip:
-                                            'Tap: Mouse/Touch | Hold: Help',
-                                        color: Colors.white,
+                                            'Chạm: Bảng chế độ Chuột/Chạm & Chuột ảo | Giữ: Đổi nhanh',
+                                        color: _showGestureHelp
+                                            ? Colors.amberAccent
+                                            : Colors.white,
                                         icon: Icon(gFFI.ffiModel.touchMode
                                             ? Icons.touch_app
                                             : Icons.mouse),
-                                        onPressed: _toggleTouchMouseQuick,
+                                        onPressed: () => setState(() =>
+                                            _showGestureHelp =
+                                                !_showGestureHelp),
                                       ),
                                     ),
+                                  ],
                                 ]) +
                       (isWeb
                           ? []

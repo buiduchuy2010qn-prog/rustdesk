@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 const String kOtaRepoOwner = 'buiduchuy2010qn-prog';
 const String kOtaRepoName = 'rustdesk';
 // Automatically stamped by .github/workflows/custom-build.yml during CI build.
-const String kCurrentOtaTag = 'v1.5.5-huy.1';
+const String kCurrentOtaTag = '1.5.6';
 
 class GithubOtaRelease {
   final String tagName;
@@ -121,25 +121,8 @@ class GithubOtaUpdater {
     return false;
   }
 
-  static Future<GithubOtaRelease?> fetchLatestRelease() async {
-    final uri = Uri.parse(
-        'https://api.github.com/repos/$kOtaRepoOwner/$kOtaRepoName/releases/latest');
-    final resp = await http.get(
-      uri,
-      headers: {
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'RustDesk-Huy-OTA/$kCurrentOtaTag',
-      },
-    ).timeout(const Duration(seconds: 15));
-    if (resp.statusCode != 200) {
-      return null;
-    }
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    final tagName = (data['tag_name'] as String? ?? '').trim();
-    if (tagName.isEmpty) return null;
-    final assets = (data['assets'] as List<dynamic>? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .toList();
+  static Map<String, dynamic>? _pickPlatformAsset(List<dynamic> rawAssets) {
+    final assets = rawAssets.whereType<Map<String, dynamic>>().toList();
     Map<String, dynamic>? picked;
     if (isAndroid) {
       picked = assets.firstWhere(
@@ -169,15 +152,44 @@ class GithubOtaUpdater {
     if (picked == null || picked.isEmpty) return null;
     final downloadUrl = (picked['browser_download_url'] as String? ?? '').trim();
     if (downloadUrl.isEmpty) return null;
-    return GithubOtaRelease(
-      tagName: tagName,
-      title: (data['name'] as String? ?? tagName).trim(),
-      body: (data['body'] as String? ?? '').trim(),
-      assetName: (picked['name'] as String? ?? '').trim(),
-      downloadUrl: downloadUrl,
-      assetSize: (picked['size'] as num? ?? 0).toInt(),
-      htmlUrl: (data['html_url'] as String? ?? '').trim(),
-    );
+    return picked;
+  }
+
+  /// Queries recent non-prerelease GitHub Releases and returns the newest one
+  /// that ships a matching binary for the current OS (APK for Android, EXE for Windows).
+  static Future<GithubOtaRelease?> fetchLatestRelease() async {
+    final uri = Uri.parse(
+        'https://api.github.com/repos/$kOtaRepoOwner/$kOtaRepoName/releases?per_page=15');
+    final resp = await http.get(
+      uri,
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'RustDesk-Huy-OTA/$kCurrentOtaTag',
+      },
+    ).timeout(const Duration(seconds: 15));
+    if (resp.statusCode != 200) {
+      return null;
+    }
+    final decoded = jsonDecode(resp.body);
+    if (decoded is! List) return null;
+    for (final entry in decoded) {
+      if (entry is! Map<String, dynamic>) continue;
+      if (entry['draft'] == true || entry['prerelease'] == true) continue;
+      final tagName = (entry['tag_name'] as String? ?? '').trim();
+      if (tagName.isEmpty) continue;
+      final picked = _pickPlatformAsset(entry['assets'] as List<dynamic>? ?? []);
+      if (picked == null) continue;
+      return GithubOtaRelease(
+        tagName: tagName,
+        title: (entry['name'] as String? ?? tagName).trim(),
+        body: (entry['body'] as String? ?? '').trim(),
+        assetName: (picked['name'] as String? ?? '').trim(),
+        downloadUrl: (picked['browser_download_url'] as String? ?? '').trim(),
+        assetSize: (picked['size'] as num? ?? 0).toInt(),
+        htmlUrl: (entry['html_url'] as String? ?? '').trim(),
+      );
+    }
+    return null;
   }
 
   static String _formatBytes(int bytes) {

@@ -1,18 +1,27 @@
-name: Custom Build (Windows x64 & Android ARM64 + OTA Release)
+name: Custom Build (Android ARM64 / Windows x64 + OTA Release)
 
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: "Release tag (e.g. v1.5.5-huy.1). Leave empty for auto tag."
+      version:
+        description: "Version (e.g. 1.5.6, 1.5.7, 1.5.8). Leave empty to use Cargo.toml version."
         required: false
         default: ""
+      build_android:
+        description: "Build Android ARM64 APK (signed with persistent OTA key)"
+        type: boolean
+        default: true
+      build_windows:
+        description: "Build Windows x64 EXE (leave unchecked for fast Android-only APK)"
+        type: boolean
+        default: false
       publish_release:
-        description: "Publish GitHub Release for in-app OTA updates"
+        description: "Publish GitHub Release for in-app OTA overwrite update"
         type: boolean
         default: true
   push:
     tags:
+      - "[0-9]*.*.*"
       - "v*"
 
 permissions:
@@ -28,41 +37,70 @@ env:
   ANDROID_FLUTTER_VERSION: "3.24.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   NDK_VERSION: "r28c"
-  VERSION: "1.5.5"
 
 jobs:
   resolve-meta:
     runs-on: ubuntu-latest
     outputs:
+      app_version: ${{ steps.meta.outputs.app_version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
       publish_release: ${{ steps.meta.outputs.publish_release }}
       android_build_number: ${{ steps.meta.outputs.android_build_number }}
     steps:
+      - name: Checkout Cargo.toml
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          sparse-checkout: |
+            Cargo.toml
+          sparse-checkout-cone-mode: false
+
       - id: meta
         shell: bash
         run: |
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
           if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+            APP_VER="${RAW_TAG#v}"
+            TAG="${APP_VER}"
+            B_AND="true"
+            B_WIN="true"
             PUB="true"
-          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
-            TAG="${{ github.event.inputs.release_tag }}"
-            PUB="${{ github.event.inputs.publish_release }}"
           else
-            TAG="v${{ env.VERSION }}-huy.${{ github.run_number }}"
-            PUB="${{ github.event.inputs.publish_release || 'true' }}"
+            INPUT_VER="${{ github.event.inputs.version }}"
+            APP_VER="${INPUT_VER#v}"
+            if [[ -z "$APP_VER" ]]; then
+              APP_VER="$CARGO_VER"
+            fi
+            TAG="${APP_VER}"
+            B_AND="${{ github.event.inputs.build_android }}"
+            B_WIN="${{ github.event.inputs.build_windows }}"
+            PUB="${{ github.event.inputs.publish_release }}"
+            [[ -z "$B_AND" ]] && B_AND="true"
+            [[ -z "$B_WIN" ]] && B_WIN="false"
+            [[ -z "$PUB" ]] && PUB="true"
           fi
-          BUILD_NUM=$((100 + ${{ github.run_number }}))
+          # Strictly increasing Android versionCode for seamless overwrite updates
+          BUILD_NUM=$((110 + ${{ github.run_number }}))
+          echo "app_version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "build_android=$B_AND" >> "$GITHUB_OUTPUT"
+          echo "build_windows=$B_WIN" >> "$GITHUB_OUTPUT"
           echo "publish_release=$PUB" >> "$GITHUB_OUTPUT"
           echo "android_build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
-          echo "Resolved release_tag=$TAG, publish_release=$PUB, android_build_number=$BUILD_NUM"
+          echo "Resolved app_version=$APP_VER, release_tag=$TAG, android=$B_AND, windows=$B_WIN, build_num=$BUILD_NUM"
 
   generate-bridge:
+    needs: [resolve-meta]
+    if: ${{ needs.resolve-meta.outputs.build_android == 'true' || needs.resolve-meta.outputs.build_windows == 'true' }}
     uses: ./.github/workflows/bridge.yml
     with:
       use-cache: true
 
   build-topmost-x64:
+    needs: [resolve-meta]
+    if: ${{ needs.resolve-meta.outputs.build_windows == 'true' }}
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     with:
       upload-artifact: true
@@ -74,6 +112,7 @@ jobs:
   build-windows-x64:
     name: Build Windows x64
     needs: [resolve-meta, generate-bridge, build-topmost-x64]
+    if: ${{ needs.resolve-meta.outputs.build_windows == 'true' }}
     runs-on: windows-2022
     steps:
       - name: Export GitHub Actions cache environment variables
@@ -89,7 +128,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Stamp OTA release tag
+      - name: Stamp OTA release version
         shell: bash
         run: |
           TAG="${{ needs.resolve-meta.outputs.release_tag }}"
@@ -235,8 +274,8 @@ jobs:
           python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
           popd
           mkdir -p ./dist-windows
-          TAG="${{ needs.resolve-meta.outputs.release_tag }}"
-          mv ./target/release/rustdesk-portable-packer.exe "./dist-windows/rustdesk-${TAG}-x86_64.exe"
+          VER="${{ needs.resolve-meta.outputs.app_version }}"
+          mv ./target/release/rustdesk-portable-packer.exe "./dist-windows/rustdesk-${VER}-x86_64.exe"
           ls -lh ./dist-windows/
 
       - name: Upload Windows x64 EXE artifact
@@ -249,6 +288,7 @@ jobs:
   build-android-arm64:
     name: Build Android ARM64
     needs: [resolve-meta, generate-bridge]
+    if: ${{ needs.resolve-meta.outputs.build_android == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Free Disk Space (Ubuntu)
@@ -287,7 +327,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Stamp OTA release tag
+      - name: Stamp OTA release version
         shell: bash
         run: |
           TAG="${{ needs.resolve-meta.outputs.release_tag }}"
@@ -322,9 +362,28 @@ jobs:
             git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
           fi
 
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
+
+      - name: Fast Dart analyze on custom/edited files
+        working-directory: flutter
+        shell: bash
+        run: |
+          dart analyze --no-fatal-warnings \
+            lib/utils/github_ota_updater.dart \
+            lib/desktop/widgets/remote_toolbar.dart \
+            lib/desktop/pages/desktop_setting_page.dart \
+            lib/desktop/pages/desktop_tab_page.dart \
+            lib/mobile/pages/remote_page.dart \
+            lib/mobile/pages/settings_page.dart \
+            lib/mobile/pages/home_page.dart
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
@@ -363,12 +422,6 @@ jobs:
         with:
           name: aarch64-linux-android
 
-      - name: Restore bridge files
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: bridge-artifact
-          path: ./
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
@@ -402,12 +455,12 @@ jobs:
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
           cp "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" ./flutter/android/app/src/main/jniLibs/arm64-v8a/
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
-          TAG="${{ needs.resolve-meta.outputs.release_tag }}"
+          VER="${{ needs.resolve-meta.outputs.app_version }}"
           pushd flutter
-          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name="${{ env.VERSION }}" --build-number="${{ needs.resolve-meta.outputs.android_build_number }}"
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name="${VER}" --build-number="${{ needs.resolve-meta.outputs.android_build_number }}"
           popd
           mkdir -p ./signed-apk
-          mv ./flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "./signed-apk/rustdesk-${TAG}-aarch64.apk"
+          mv ./flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "./signed-apk/rustdesk-${VER}-aarch64.apk"
 
       - name: Setup Android build-tools version
         shell: bash
@@ -431,8 +484,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p ./dist-android
-          TAG="${{ needs.resolve-meta.outputs.release_tag }}"
-          cp "${{ steps.sign-rustdesk.outputs.signedReleaseFile }}" "./dist-android/rustdesk-${TAG}-aarch64-signed.apk"
+          VER="${{ needs.resolve-meta.outputs.app_version }}"
+          cp "${{ steps.sign-rustdesk.outputs.signedReleaseFile }}" "./dist-android/rustdesk-${VER}-aarch64-signed.apk"
           ls -lh ./dist-android/
 
       - name: Upload Android ARM64 APK artifact
@@ -445,16 +498,18 @@ jobs:
   publish-release:
     name: Publish GitHub OTA Release
     needs: [resolve-meta, build-windows-x64, build-android-arm64]
-    if: ${{ needs.resolve-meta.outputs.publish_release == 'true' }}
+    if: ${{ always() && needs.resolve-meta.outputs.publish_release == 'true' && (needs.build-android-arm64.result == 'success' || needs.build-android-arm64.result == 'skipped') && (needs.build-windows-x64.result == 'success' || needs.build-windows-x64.result == 'skipped') && (needs.build-android-arm64.result == 'success' || needs.build-windows-x64.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows x64 artifact
+        if: ${{ needs.build-windows-x64.result == 'success' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: windows-x64-exe
           path: ./release-assets
 
       - name: Download Android ARM64 artifact
+        if: ${{ needs.build-android-arm64.result == 'success' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: android-arm64-apk
@@ -471,22 +526,21 @@ jobs:
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           tag_name: ${{ needs.resolve-meta.outputs.release_tag }}
-          name: RustDesk Huy Edition ${{ needs.resolve-meta.outputs.release_tag }}
+          name: RustDesk Huy Edition ${{ needs.resolve-meta.outputs.app_version }}
           prerelease: false
           body: |
-            ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.release_tag }}`
+            ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật trong bản build này
-            - **Lõi Rust tối ưu độ trễ & 4G:** Rút ngắn cửa sổ chờ P2P → Relay fallback (`1.2s`), tăng tốc retry gói đục lỗ trên mạng 4G/CGNAT (`1.8s / 3.0s / 4.5s`), giới hạn timeout P2P thông minh để hết treo "Đang kết nối...".
-            - **PC điều khiển Android mượt hơn:** Nâng ưu tiên luồng quay màn hình Android (`THREAD_PRIORITY_DISPLAY`, queue 3 frame), sửa vùng chết cuộn chuột đầu màn hình, chống lag kéo thả trên 4G, bổ sung phím điều hướng hệ thống (`Back / Home / Apps / Volume / Power`).
-            - **Thanh công cụ thích ứng từng thiết bị:** Nối tới Android tự hiện dãy nút điều khiển điện thoại 1 chạm + bật nhanh chế độ **4G Low-Latency**; nối tới PC hiện nút thao tác nhanh cho máy tính.
-            - **Android điều khiển PC mượt hơn:** Chuyển nhanh **Chuột (Trackpad) ↔ Chạm (Touch)** 1 chạm, dãy phím tắt nhanh nổi (`Esc / Tab / Ctrl+C / Ctrl+V / Ctrl+Z / Alt+Tab / Win / Del / Enter`) không cần bật bàn phím ảo, nút **4G Low-Latency** 1 chạm.
-            - **Cập nhật OTA đè trực tiếp + tự xóa file cài đặt:** Cả Android (ký cố định cùng 1 Release Keystore) và Windows tự tải bản mới nhất từ GitHub Releases, cài đè và tự động xóa sạch file `.apk` / `.exe` tạm để không nặng máy.
+            - **Chuột ảo đầy đủ 1 chạm trên Android (trái / phải / con lăn lên xuống):** Thêm nút bật nhanh **Chuột ảo đầy đủ** ngay thanh đáy, khôi phục chạm 1 lần vào biểu tượng Chuột/Chạm để mở đủ bảng tùy chỉnh *Mouse/Touch + Show virtual mouse + Kích thước chuột + Joystick*, và thêm nút **Cuộn ↑ / Cuộn ↓** nhanh trên dãy phím tắt nổi.
+            - **Lõi Rust tối ưu độ trễ & 4G:** Cửa sổ Relay fallback nhanh (`1.2s`), retry đục lỗ 4G (`1.8s / 3.0s / 4.5s`), giới hạn timeout P2P thông minh.
+            - **PC ↔ Android mượt hơn & thanh công cụ thích ứng thiết bị:** Nâng ưu tiên luồng quay màn hình Android (`THREAD_PRIORITY_DISPLAY`), sửa vùng chết cuộn chuột, chế độ **4G Low-Latency** 1 chạm.
+            - **Cập nhật OTA cài đè thông minh + tự xóa file tạm:** Đánh số phiên bản chuẩn `1.5.6 → 1.5.7 → 1.5.8…`, ký cố định cùng khóa Release để cài đè không mất dữ liệu, tự tìm đúng bản mới nhất theo từng nền tảng và tự xóa sạch file `.apk` / `.exe` sau khi cài xong.
 
             ---
             ### Giấy phép & Bản quyền (GNU AGPL-3.0)
             - **Dự án gốc (Upstream):** [rustdesk/rustdesk](https://github.com/rustdesk/rustdesk) — Copyright © Purslane Tech Pte. Ltd. & RustDesk Contributors ([rustdesk.com](https://rustdesk.com)).
             - **Bản Fork đã chỉnh sửa (Modified Fork):** [buiduchuy2010qn-prog/rustdesk](https://github.com/buiduchuy2010qn-prog/rustdesk) (chỉnh sửa từ `2026-12-09`, xem chi tiết tại [`NOTICE.md`](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/NOTICE.md)).
-            - **Giấy phép:** Phát hành theo đúng giấy phép gốc **[GNU AGPL-3.0](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/LICENCE)** kèm toàn bộ mã nguồn tương ứng công khai. Bản fork không trực thuộc Purslane Tech Pte. Ltd.
+            - **Giấy phép:** Phát hành theo đúng giấy phép gốc **[GNU AGPL-3.0](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/LICENCE)** kèm toàn bộ mã nguồn tương ứng công khai. Bản fork không trực thuộc và không được bảo trợ bởi Purslane Tech Pte. Ltd.
           files: |
             ./release-assets/*
