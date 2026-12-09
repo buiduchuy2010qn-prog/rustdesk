@@ -482,5 +482,11 @@ jobs:
             - **Thanh công cụ thích ứng từng thiết bị:** Nối tới Android tự hiện dãy nút điều khiển điện thoại 1 chạm + bật nhanh chế độ **4G Low-Latency**; nối tới PC hiện nút thao tác nhanh cho máy tính.
             - **Android điều khiển PC mượt hơn:** Chuyển nhanh **Chuột (Trackpad) ↔ Chạm (Touch)** 1 chạm, dãy phím tắt nhanh nổi (`Esc / Tab / Ctrl+C / Ctrl+V / Ctrl+Z / Alt+Tab / Win / Del / Enter`) không cần bật bàn phím ảo, nút **4G Low-Latency** 1 chạm.
             - **Cập nhật OTA đè trực tiếp + tự xóa file cài đặt:** Cả Android (ký cố định cùng 1 Release Keystore) và Windows tự tải bản mới nhất từ GitHub Releases, cài đè và tự động xóa sạch file `.apk` / `.exe` tạm để không nặng máy.
+
+            ---
+            ### Giấy phép & Bản quyền (GNU AGPL-3.0)
+            - **Dự án gốc (Upstream):** [rustdesk/rustdesk](https://github.com/rustdesk/rustdesk) — Copyright © Purslane Tech Pte. Ltd. & RustDesk Contributors ([rustdesk.com](https://rustdesk.com)).
+            - **Bản Fork đã chỉnh sửa (Modified Fork):** [buiduchuy2010qn-prog/rustdesk](https://github.com/buiduchuy2010qn-prog/rustdesk) (chỉnh sửa từ `2026-12-09`, xem chi tiết tại [`NOTICE.md`](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/NOTICE.md)).
+            - **Giấy phép:** Phát hành theo đúng giấy phép gốc **[GNU AGPL-3.0](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/LICENCE)** kèm toàn bộ mã nguồn tương ứng công khai. Bản fork không trực thuộc Purslane Tech Pte. Ltd.
           files: |
             ./release-assets/*

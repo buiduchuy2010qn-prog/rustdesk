@@ -1114,7 +1114,46 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
               onPressed: (context) =>
                   launchUrlString('https://rustdesk.com/privacy.html'),
               leading: Icon(Icons.privacy_tip),
-            )
+            ),
+            SettingsTile(
+              title: const Text('Bản quyền & Giấy phép (GNU AGPL-3.0)'),
+              value: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'Bản gốc © Purslane Tech Pte. Ltd. & RustDesk Contributors\n'
+                  'Modified Fork bởi buiduchuy2010qn-prog (2026-12-09)',
+                ),
+              ),
+              onPressed: (context) => launchUrlString(
+                  'https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/NOTICE.md'),
+              leading: const Icon(Icons.gavel_rounded),
+            ),
+            SettingsTile(
+              title: const Text('Mã nguồn gốc (Upstream RustDesk)'),
+              value: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'github.com/rustdesk/rustdesk',
+                  style: TextStyle(decoration: TextDecoration.underline),
+                ),
+              ),
+              onPressed: (context) =>
+                  launchUrlString('https://github.com/rustdesk/rustdesk'),
+              leading: const Icon(Icons.code_rounded),
+            ),
+            SettingsTile(
+              title: const Text('Mã nguồn bản Fork (AGPL-3.0)'),
+              value: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'github.com/buiduchuy2010qn-prog/rustdesk',
+                  style: TextStyle(decoration: TextDecoration.underline),
+                ),
+              ),
+              onPressed: (context) => launchUrlString(
+                  'https://github.com/buiduchuy2010qn-prog/rustdesk'),
+              leading: const Icon(Icons.source_rounded),
+            ),
           ],
         ),
       ],

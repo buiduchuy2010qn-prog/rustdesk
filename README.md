@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Fork, Bản quyền & Giấy phép (GNU AGPL-3.0 Attribution Notice):**
+> - Đây là bản **Fork đã chỉnh sửa (Modified Fork)** của dự án mã nguồn mở gốc **[RustDesk](https://github.com/rustdesk/rustdesk)** (`Copyright © Purslane Tech Pte. Ltd. & RustDesk Contributors`, [rustdesk.com](https://rustdesk.com)).
+> - **Người chỉnh sửa fork:** `buiduchuy2010qn-prog` (chỉnh sửa từ ngày `2026-12-09` — tối ưu độ trễ 4G trong lõi Rust, điều khiển PC ↔ Android mượt hơn, thanh công cụ thích ứng từng thiết bị, cập nhật OTA cài đè tự xóa file tạm & CI Windows x64 + Android ARM64).
+> - **Giấy phép:** Toàn bộ mã nguồn gốc và phần chỉnh sửa đều tuân thủ giấy phép **[GNU AGPL-3.0](LICENCE)**. Xem chi tiết ghi công và danh sách chỉnh sửa tại **[NOTICE.md](NOTICE.md)**.
+> - Bản fork này không trực thuộc và không được bảo trợ bởi Purslane Tech Pte. Ltd. / đội ngũ RustDesk chính thức.
+
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#raw-steps-to-build">Build</a> •

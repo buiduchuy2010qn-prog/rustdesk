@@ -2693,6 +2693,23 @@ class _AboutState extends State<_About> {
                     translate('Website'),
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
+              InkWell(
+                  onTap: () {
+                    launchUrlString('https://github.com/rustdesk/rustdesk');
+                  },
+                  child: Text(
+                    'Upstream Source: github.com/rustdesk/rustdesk (Original Authors: Purslane Tech Pte. Ltd. & RustDesk Contributors)',
+                    style: linkStyle,
+                  ).marginSymmetric(vertical: 4.0)),
+              InkWell(
+                  onTap: () {
+                    launchUrlString(
+                        'https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/NOTICE.md');
+                  },
+                  child: Text(
+                    'Modified Fork Source: github.com/buiduchuy2010qn-prog/rustdesk (GNU AGPL-3.0, modified 2026-12-09)',
+                    style: linkStyle,
+                  ).marginSymmetric(vertical: 4.0)),
               Container(
                 decoration: const BoxDecoration(color: Color(0xFF2c8cff)),
                 padding:
