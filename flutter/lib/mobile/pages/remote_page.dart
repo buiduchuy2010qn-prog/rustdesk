@@ -91,6 +91,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
+  bool _showQuickShortcuts = false;
+  final RxBool _lowLatency4G = false.obs;
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
@@ -159,6 +161,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // side effect of registering callbacks (inside toolbarControls) is
       // what we want here.
       if (mounted) {
+        _syncLowLatency4GState();
         toolbarControls(context, widget.id, gFFI);
         // Mobile has no DesktopTabController, so tab-switch shortcuts will
         // log a no-handler debug line if a user binds one.
@@ -603,6 +606,129 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _syncLowLatency4GState() async {
+    try {
+      final q = await bind.sessionGetImageQuality(sessionId: sessionId) ?? '';
+      if (mounted) {
+        _lowLatency4G.value = (q == kRemoteImageQualityLow);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleLowLatency4G() async {
+    final enable = !_lowLatency4G.value;
+    try {
+      await bind.sessionSetImageQuality(
+        sessionId: sessionId,
+        value: enable ? kRemoteImageQualityLow : kRemoteImageQualityBalanced,
+      );
+      if (mounted) {
+        _lowLatency4G.value = enable;
+      }
+      showToast(enable
+          ? '4G Low-Latency: ON (Nhanh, mượt)'
+          : '4G Low-Latency: OFF (Cân bằng)');
+    } catch (e) {
+      debugPrint('Failed to toggle 4G low-latency mode: $e');
+    }
+  }
+
+  void _toggleTouchMouseQuick() {
+    gFFI.ffiModel.toggleTouchMode();
+    final isTouch = gFFI.ffiModel.touchMode;
+    bind.mainSetLocalOption(
+        key: kOptionTouchMode, value: isTouch ? 'Y' : 'N');
+    setState(() {});
+    showToast(isTouch
+        ? 'Chế độ Chạm trực tiếp (Touch)'
+        : 'Chế độ Chuột Touchpad (Mouse)');
+  }
+
+  void _sendAltTab() {
+    final oldAlt = inputModel.alt;
+    inputModel.alt = true;
+    inputModel.inputKey('VK_TAB');
+    inputModel.alt = oldAlt;
+  }
+
+  Widget _buildQuickShortcutBar() {
+    if (!_showQuickShortcuts ||
+        !gFFI.ffiModel.keyboard ||
+        gFFI.ffiModel.viewOnly ||
+        gFFI.ffiModel.isPeerAndroid) {
+      return const Offstage();
+    }
+    final isMac = gFFI.ffiModel.pi.platform == kPeerPlatformMacOS;
+    Widget chip(String label, VoidCallback onTap, {IconData? icon}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: const Color(0xCC1E2430),
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: icon != null
+                  ? Icon(icon, size: 16, color: Colors.white)
+                  : Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Positioned(
+      left: 6,
+      right: 6,
+      bottom: 6,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xCC0D1117),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white24, width: 0.8),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              chip('Esc', () => inputModel.inputKey('VK_ESCAPE')),
+              chip('Tab', () => inputModel.inputKey('VK_TAB')),
+              chip(isMac ? 'Cmd+C' : 'Ctrl+C', () => sendPrompt(isMac, 'VK_C')),
+              chip(isMac ? 'Cmd+V' : 'Ctrl+V', () => sendPrompt(isMac, 'VK_V')),
+              chip(isMac ? 'Cmd+Z' : 'Ctrl+Z', () => sendPrompt(isMac, 'VK_Z')),
+              chip('Alt+Tab', _sendAltTab),
+              chip(isMac ? 'Cmd' : 'Win', () => inputModel.inputKey('Meta_L')),
+              chip('R-Click', () => inputModel.tap(MouseButtons.right)),
+              chip('Del', () => inputModel.inputKey('VK_DELETE')),
+              chip('Enter', () => inputModel.inputKey('VK_RETURN')),
+              chip('', () => inputModel.inputKey('VK_LEFT'),
+                  icon: Icons.keyboard_arrow_left),
+              chip('', () => inputModel.inputKey('VK_UP'),
+                  icon: Icons.keyboard_arrow_up),
+              chip('', () => inputModel.inputKey('VK_DOWN'),
+                  icon: Icons.keyboard_arrow_down),
+              chip('', () => inputModel.inputKey('VK_RIGHT'),
+                  icon: Icons.keyboard_arrow_right),
+              chip('', () => setState(() => _showQuickShortcuts = false),
+                  icon: Icons.close_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
     return BottomAppBar(
@@ -612,88 +738,141 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.max,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Row(
-              children: <Widget>[
-                    IconButton(
-                      color: Colors.white,
-                      icon: Icon(Icons.clear),
-                      onPressed: () {
-                        clientClose(sessionId, gFFI);
-                      },
-                    ),
-                    if (bind.mainGetBuildinOption(
-                            key: kOptionHideToolbarDisplaySettings) !=
-                        'Y')
-                      IconButton(
-                        color: Colors.white,
-                        icon: Icon(Icons.tv),
-                        onPressed: () {
-                          setState(() => _showEdit = false);
-                          showOptions(context, widget.id, gFFI.dialogManager);
-                        },
-                      )
-                  ] +
-                  (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard
-                      ? []
-                      : gFFI.ffiModel.isPeerAndroid
-                          ? [
-                              IconButton(
-                                  color: Colors.white,
-                                  icon: Icon(Icons.keyboard),
-                                  onPressed: openKeyboard),
-                              IconButton(
-                                color: Colors.white,
-                                icon: const Icon(Icons.build),
-                                onPressed: () => gFFI.dialogManager
-                                    .toggleMobileActionsOverlay(ffi: gFFI),
-                              )
-                            ]
-                          : [
-                              IconButton(
-                                  color: Colors.white,
-                                  icon: Icon(Icons.keyboard),
-                                  onPressed: openKeyboard),
-                              if (bind.mainGetBuildinOption(
-                                      key: kOptionHideToolbarKeyboardSettings) !=
-                                  'Y')
-                                IconButton(
-                                  color: Colors.white,
-                                  icon: Icon(gFFI.ffiModel.touchMode
-                                      ? Icons.touch_app
-                                      : Icons.mouse),
-                                  onPressed: () => setState(
-                                      () => _showGestureHelp = !_showGestureHelp),
-                                ),
-                            ]) +
-                  (isWeb
-                      ? []
-                      : <Widget>[
-                          futureBuilder(
-                              future: gFFI.invokeMethod(
-                                  "get_value", "KEY_IS_SUPPORT_VOICE_CALL"),
-                              hasData: (isSupportVoiceCall) => IconButton(
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                  children: <Widget>[
+                        IconButton(
+                          color: Colors.white,
+                          icon: Icon(Icons.clear),
+                          onPressed: () {
+                            clientClose(sessionId, gFFI);
+                          },
+                        ),
+                        if (bind.mainGetBuildinOption(
+                                key: kOptionHideToolbarDisplaySettings) !=
+                            'Y')
+                          IconButton(
+                            color: Colors.white,
+                            icon: Icon(Icons.tv),
+                            onPressed: () {
+                              setState(() => _showEdit = false);
+                              showOptions(
+                                  context, widget.id, gFFI.dialogManager);
+                            },
+                          ),
+                        Obx(() => IconButton(
+                              tooltip: _lowLatency4G.value
+                                  ? '4G Low-Latency: ON'
+                                  : '4G Low-Latency: OFF',
+                              color: _lowLatency4G.value
+                                  ? Colors.lightGreenAccent
+                                  : Colors.white,
+                              icon: Icon(Icons.speed_rounded),
+                              onPressed: _toggleLowLatency4G,
+                            )),
+                      ] +
+                      (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard
+                          ? []
+                          : gFFI.ffiModel.isPeerAndroid
+                              ? [
+                                  IconButton(
                                     color: Colors.white,
-                                    icon: isAndroid && isSupportVoiceCall
-                                        ? SvgPicture.asset('assets/chat.svg',
-                                            colorFilter: ColorFilter.mode(
-                                                Colors.white, BlendMode.srcIn))
-                                        : Icon(Icons.message),
+                                    icon: const Icon(Icons.arrow_back_rounded),
                                     onPressed: () =>
-                                        isAndroid && isSupportVoiceCall
-                                            ? showChatOptions(widget.id)
-                                            : onPressedTextChat(widget.id),
-                                  ))
-                        ]) +
-                  [
-                    IconButton(
-                      color: Colors.white,
-                      icon: Icon(Icons.more_vert),
-                      onPressed: () {
-                        setState(() => _showEdit = false);
-                        showActions(widget.id);
-                      },
-                    ),
-                  ]),
+                                        gFFI.inputModel.onMobileBack(),
+                                  ),
+                                  IconButton(
+                                    color: Colors.white,
+                                    icon: const Icon(Icons.home_rounded),
+                                    onPressed: () =>
+                                        gFFI.inputModel.onMobileHome(),
+                                  ),
+                                  IconButton(
+                                    color: Colors.white,
+                                    icon: const Icon(Icons.apps_rounded),
+                                    onPressed: () =>
+                                        gFFI.inputModel.onMobileApps(),
+                                  ),
+                                  IconButton(
+                                      color: Colors.white,
+                                      icon: Icon(Icons.keyboard),
+                                      onPressed: openKeyboard),
+                                  IconButton(
+                                    color: Colors.white,
+                                    icon: const Icon(Icons.build),
+                                    onPressed: () => gFFI.dialogManager
+                                        .toggleMobileActionsOverlay(ffi: gFFI),
+                                  )
+                                ]
+                              : [
+                                  IconButton(
+                                      color: Colors.white,
+                                      icon: Icon(Icons.keyboard),
+                                      onPressed: openKeyboard),
+                                  IconButton(
+                                    tooltip: 'Quick PC Shortcuts',
+                                    color: _showQuickShortcuts
+                                        ? Colors.amberAccent
+                                        : Colors.white,
+                                    icon: const Icon(
+                                        Icons.keyboard_command_key_rounded),
+                                    onPressed: () => setState(() =>
+                                        _showQuickShortcuts =
+                                            !_showQuickShortcuts),
+                                  ),
+                                  if (bind.mainGetBuildinOption(
+                                          key:
+                                              kOptionHideToolbarKeyboardSettings) !=
+                                      'Y')
+                                    GestureDetector(
+                                      onLongPress: () => setState(() =>
+                                          _showGestureHelp = !_showGestureHelp),
+                                      child: IconButton(
+                                        tooltip:
+                                            'Tap: Mouse/Touch | Hold: Help',
+                                        color: Colors.white,
+                                        icon: Icon(gFFI.ffiModel.touchMode
+                                            ? Icons.touch_app
+                                            : Icons.mouse),
+                                        onPressed: _toggleTouchMouseQuick,
+                                      ),
+                                    ),
+                                ]) +
+                      (isWeb
+                          ? []
+                          : <Widget>[
+                              futureBuilder(
+                                  future: gFFI.invokeMethod(
+                                      "get_value", "KEY_IS_SUPPORT_VOICE_CALL"),
+                                  hasData: (isSupportVoiceCall) => IconButton(
+                                        color: Colors.white,
+                                        icon: isAndroid && isSupportVoiceCall
+                                            ? SvgPicture.asset(
+                                                'assets/chat.svg',
+                                                colorFilter: ColorFilter.mode(
+                                                    Colors.white,
+                                                    BlendMode.srcIn))
+                                            : Icon(Icons.message),
+                                        onPressed: () =>
+                                            isAndroid && isSupportVoiceCall
+                                                ? showChatOptions(widget.id)
+                                                : onPressedTextChat(widget.id),
+                                      ))
+                            ]) +
+                      [
+                        IconButton(
+                          color: Colors.white,
+                          icon: Icon(Icons.more_vert),
+                          onPressed: () {
+                            setState(() => _showEdit = false);
+                            showActions(widget.id);
+                          },
+                        ),
+                      ]),
+            ),
+          ),
           Obx(() => IconButton(
                 color: Colors.white,
                 icon: Icon(Icons.expand_more),
@@ -727,6 +906,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   (_showEdit || chatKeyboardRequested),
               showGestureHelp: _showGestureHelp);
         }),
+        _buildQuickShortcutBar(),
         if (showCursorPaint) CursorPaint(widget.id),
         if (gFFI.ffiModel.touchMode)
           FloatingMouse(

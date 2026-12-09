@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/utils/github_ota_updater.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
@@ -2651,6 +2652,21 @@ class _AboutState extends State<_About> {
               SelectionArea(
                   child: Text('${translate('Version')}: $version')
                       .marginSymmetric(vertical: 4.0)),
+              if (isWindows) ...[
+                SelectionArea(
+                    child: Text('OTA Edition: ${GithubOtaUpdater.currentTag}')
+                        .marginSymmetric(vertical: 4.0)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6.0),
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      GithubOtaUpdater.checkForUpdates(context);
+                    },
+                    icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+                    label: const Text('Kiểm tra cập nhật OTA (tự cài đè & xóa tệp tạm)'),
+                  ),
+                ),
+              ],
               SelectionArea(
                   child: Text('${translate('Build Date')}: $buildDate')
                       .marginSymmetric(vertical: 4.0)),

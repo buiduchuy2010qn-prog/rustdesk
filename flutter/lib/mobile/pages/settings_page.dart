@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/utils/github_ota_updater.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:get/get.dart';
@@ -1072,6 +1073,18 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                       )),
                 ),
                 leading: Icon(Icons.info)),
+            if (isAndroid)
+              SettingsTile(
+                onPressed: (context) {
+                  GithubOtaUpdater.checkForUpdates(context);
+                },
+                title: const Text('Cập nhật OTA (GitHub)'),
+                value: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text('Bản hiện tại: ${GithubOtaUpdater.currentTag} • Tự xóa APK sau khi cài'),
+                ),
+                leading: const Icon(Icons.system_update_rounded),
+              ),
             SettingsTile(
                 title: Text(translate("Build Date")),
                 value: Padding(

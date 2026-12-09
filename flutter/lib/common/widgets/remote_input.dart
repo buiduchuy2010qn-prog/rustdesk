@@ -424,6 +424,7 @@ class _RawTouchGestureDetectorRegionState
 
   onOneFingerPanEnd(DragEndDetails d) async {
     _touchModePanStarted = false;
+    _mouseScrollIntegral = 0;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -508,6 +509,7 @@ class _RawTouchGestureDetectorRegionState
     } else {
       // mobile
       _scale = 1;
+      _mouseScrollIntegral = 0;
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
@@ -520,13 +522,19 @@ class _RawTouchGestureDetectorRegionState
   get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
       ? null
       : (d) {
-          _mouseScrollIntegral += d.delta.dy / 4;
-          if (_mouseScrollIntegral > 1) {
-            inputModel.scroll(1);
-            _mouseScrollIntegral = 0;
-          } else if (_mouseScrollIntegral < -1) {
-            inputModel.scroll(-1);
-            _mouseScrollIntegral = 0;
+          _mouseScrollIntegral += d.delta.dy / 6;
+          if (_mouseScrollIntegral >= 1) {
+            final steps = _mouseScrollIntegral.floor().clamp(1, 3);
+            for (var i = 0; i < steps; i++) {
+              inputModel.scroll(1);
+            }
+            _mouseScrollIntegral -= steps;
+          } else if (_mouseScrollIntegral <= -1) {
+            final steps = (-_mouseScrollIntegral).floor().clamp(1, 3);
+            for (var i = 0; i < steps; i++) {
+              inputModel.scroll(-1);
+            }
+            _mouseScrollIntegral += steps;
           }
         };
 

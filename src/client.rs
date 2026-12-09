@@ -628,12 +628,45 @@ impl Client {
     /// ones that traverse NAT.
     const MAX_PENDING_WEBRTC_ICE: usize = 64;
 
-    /// Default relay fallback delay: how long an already-established relay result is held back
-    /// while a WebRTC attempt is still in flight, and the floor for a punch-path WebRTC attempt
-    /// whose race timeout is tuned for a raw TCP SYN. Long enough for candidate trickle + ICE
-    /// checks + DTLS on high-latency links; short enough that UDP-blocked networks settle on
-    /// relay without a noticeable wait. The same role RFC 8305 calls a connection attempt delay.
-    const RELAY_FALLBACK_DELAY_MS: u64 = 2500;
+    /// Default relay fallback delay tuned for fast 4G/CGNAT & proxy networks:
+    /// 1200ms gives healthy P2P/WebRTC time to win while halving "Connecting..." stalls
+    /// when a relay is required. User-configured `relay-fallback-delay` still overrides this.
+    const RELAY_FALLBACK_DELAY_MS: u64 = 1200;
+
+    /// Progressive punch-hole attempt deadlines (total 9.3s max vs 18s upstream)
+    /// so packet loss on 4G triggers fast retry without hanging on "Connecting...".
+    const PUNCH_ATTEMPT_TIMEOUTS_MS: [u64; 3] = [1800, 3000, 4500];
+
+    /// Cap direct hole-punch wait when a relay server is available so silent NAT/4G drops
+    /// fall back to relay promptly instead of stalling for full CONNECT_TIMEOUT (18s).
+    const DIRECT_PUNCH_CAP_WITH_RELAY_MS: u64 = 4000;
+    const DIRECT_PUNCH_RETRY_CAP_WITH_RELAY_MS: u64 = 2500;
+
+    fn punch_attempt_timeout_ms(attempt: usize) -> u64 {
+        Self::PUNCH_ATTEMPT_TIMEOUTS_MS
+            .get(attempt.saturating_sub(1))
+            .copied()
+            .unwrap_or(4500)
+    }
+
+    fn cap_direct_timeout_with_relay(
+        connect_timeout: u64,
+        has_relay_server: bool,
+        is_local: bool,
+        direct_failures: i32,
+        min_ms: u64,
+    ) -> u64 {
+        let mut timeout_ms = connect_timeout.max(min_ms);
+        if has_relay_server && !is_local {
+            let cap = if direct_failures > 0 {
+                Self::DIRECT_PUNCH_RETRY_CAP_WITH_RELAY_MS
+            } else {
+                Self::DIRECT_PUNCH_CAP_WITH_RELAY_MS
+            };
+            timeout_ms = timeout_ms.min(cap).max(min_ms);
+        }
+        timeout_ms
+    }
 
     /// The delay as the user configured it, falling back to `RELAY_FALLBACK_DELAY_MS`. The
     /// settings field holds seconds, which is what a user reasons about; everything here is
@@ -662,7 +695,7 @@ impl Client {
     /// waits. Sized as a ceiling on real-world rendezvous RTTs plus one 20ms retransmit
     /// (intercontinental ~300ms); paths slower than that lose UDP punch under a proxy, which
     /// is today's behavior, not a regression.
-    const UDP_NAT_TEST_GRACE: Duration = Duration::from_millis(400);
+    const UDP_NAT_TEST_GRACE: Duration = Duration::from_millis(250);
 
     /// Below this, the measured TCP connect time is not a believable WAN round trip — it was
     /// answered inside the LAN (host TUN proxy, gateway transparent proxy, or a genuinely local
@@ -675,7 +708,7 @@ impl Client {
     /// Delay before re-sending an ICE candidate over the rendezvous route once. The hop to the
     /// peer can be UDP (the controlled side's mediator channel), so a candidate can be lost in
     /// flight; the remote ICE agent dedups repeats, so the second copy is free.
-    const WEBRTC_ICE_RESEND_DELAY: Duration = Duration::from_millis(400);
+    const WEBRTC_ICE_RESEND_DELAY: Duration = Duration::from_millis(250);
 
     /// Bridge local ICE candidates to the peer over the punch socket, and feed the peer's back
     /// into the pc.
@@ -985,8 +1018,9 @@ impl Client {
                 peer
             );
             socket.send(&msg_out).await?;
-            // below timeout should not bigger than hbbs's connection timeout.
-            let attempt_deadline = Instant::now() + Duration::from_millis((i * 3000) as u64);
+            // Progressive 4G-friendly deadline; stays well below hbbs connection timeout.
+            let attempt_deadline =
+                Instant::now() + Duration::from_millis(Self::punch_attempt_timeout_ms(i));
             loop {
                 let remaining = attempt_deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -1460,6 +1494,13 @@ impl Client {
                 connect_timeout = MIN;
             }
         }
+        connect_timeout = Self::cap_direct_timeout_with_relay(
+            connect_timeout,
+            !relay_server.is_empty(),
+            is_local,
+            direct_failures,
+            MIN,
+        );
         log::info!("peer address: {}, timeout: {}", peer, connect_timeout);
         let start = std::time::Instant::now();
 
@@ -5469,6 +5510,34 @@ pub mod peer_online {
 
             assert!(Client::is_expected_webrtc_ice_candidate(&ice, "session-a"));
             assert!(!Client::is_expected_webrtc_ice_candidate(&ice, "session-b"));
+        }
+
+        #[test]
+        fn punch_attempt_timeouts_are_progressive_and_bounded() {
+            assert_eq!(Client::punch_attempt_timeout_ms(1), 1800);
+            assert_eq!(Client::punch_attempt_timeout_ms(2), 3000);
+            assert_eq!(Client::punch_attempt_timeout_ms(3), 4500);
+            assert_eq!(Client::punch_attempt_timeout_ms(4), 4500);
+        }
+
+        #[test]
+        fn direct_connect_timeout_caps_when_relay_available() {
+            assert_eq!(
+                Client::cap_direct_timeout_with_relay(18_000, true, false, 0, 1000),
+                4000
+            );
+            assert_eq!(
+                Client::cap_direct_timeout_with_relay(18_000, true, false, 1, 1000),
+                2500
+            );
+            assert_eq!(
+                Client::cap_direct_timeout_with_relay(18_000, false, false, 0, 1000),
+                18_000
+            );
+            assert_eq!(
+                Client::cap_direct_timeout_with_relay(500, true, true, 0, 1000),
+                1000
+            );
         }
     }
 }

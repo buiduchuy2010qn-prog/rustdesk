@@ -818,6 +818,12 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     if (!isWebDesktop) {
       toolbarItems.add(_MobileActionMenu(ffi: widget.ffi));
     }
+    toolbarItems.add(_DeviceAdaptiveQuickBar(
+      id: widget.id,
+      ffi: widget.ffi,
+      direction: isHorizontal ? Axis.horizontal : Axis.vertical,
+    ));
+    toolbarItems.add(_LowLatency4GButton(id: widget.id, ffi: widget.ffi));
 
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
@@ -977,6 +983,186 @@ class _MobileActionMenu extends StatelessWidget {
               ? _ToolbarTheme.hoverBlueColor
               : _ToolbarTheme.hoverInactiveColor,
         ));
+  }
+}
+
+class _DeviceAdaptiveQuickBar extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  final Axis direction;
+  const _DeviceAdaptiveQuickBar({
+    Key? key,
+    required this.id,
+    required this.ffi,
+    required this.direction,
+  }) : super(key: key);
+
+  Widget _quickBtn({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    Color? color,
+    Color? hoverColor,
+  }) {
+    return _IconMenuButton(
+      tooltip: tooltip,
+      color: color ?? _ToolbarTheme.blueColor,
+      hoverColor: hoverColor ?? _ToolbarTheme.hoverBlueColor,
+      onPressed: onPressed,
+      icon: Center(
+        child: Icon(icon, size: 18, color: Colors.white),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      // Subscribe to peer info initialization so adaptive tools switch as soon as peer OS is known.
+      final _ = ffi.ffiModel.pi.isSet.value;
+      final ffiModel = ffi.ffiModel;
+      if (ffiModel.viewOnly || !ffiModel.keyboard) {
+        return const Offstage();
+      }
+      if (ffiModel.isPeerAndroid) {
+        return Flex(
+          direction: direction,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _quickBtn(
+              icon: Icons.arrow_back_rounded,
+              tooltip: 'Back',
+              onPressed: () => ffi.inputModel.onMobileBack(),
+            ),
+            _quickBtn(
+              icon: Icons.home_rounded,
+              tooltip: 'Home',
+              onPressed: () => ffi.inputModel.onMobileHome(),
+            ),
+            _quickBtn(
+              icon: Icons.apps_rounded,
+              tooltip: 'Apps',
+              onPressed: () => ffi.inputModel.onMobileApps(),
+            ),
+            _quickBtn(
+              icon: Icons.volume_down_rounded,
+              tooltip: 'Volume down',
+              onPressed: () => ffi.inputModel.onMobileVolumeDown(),
+              color: _ToolbarTheme.inactiveColor,
+              hoverColor: _ToolbarTheme.hoverInactiveColor,
+            ),
+            _quickBtn(
+              icon: Icons.volume_up_rounded,
+              tooltip: 'Volume up',
+              onPressed: () => ffi.inputModel.onMobileVolumeUp(),
+              color: _ToolbarTheme.inactiveColor,
+              hoverColor: _ToolbarTheme.hoverInactiveColor,
+            ),
+            _quickBtn(
+              icon: Icons.power_settings_new_rounded,
+              tooltip: 'Power',
+              onPressed: () => ffi.inputModel.onMobilePower(),
+              color: _ToolbarTheme.inactiveColor,
+              hoverColor: _ToolbarTheme.hoverInactiveColor,
+            ),
+          ],
+        );
+      }
+      // PC peer quick tools
+      final isWinPeer = ffiModel.pi.platform == kPeerPlatformWindows;
+      return Flex(
+        direction: direction,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isWinPeer)
+            _quickBtn(
+              icon: Icons.admin_panel_settings_outlined,
+              tooltip: 'Insert Ctrl + Alt + Del',
+              onPressed: () => bind.sessionCtrlAltDel(sessionId: ffi.sessionId),
+              color: _ToolbarTheme.inactiveColor,
+              hoverColor: _ToolbarTheme.hoverInactiveColor,
+            ),
+          _quickBtn(
+            icon: Icons.lock_outline_rounded,
+            tooltip: 'Insert Lock',
+            onPressed: () => bind.sessionLockScreen(sessionId: ffi.sessionId),
+            color: _ToolbarTheme.inactiveColor,
+            hoverColor: _ToolbarTheme.hoverInactiveColor,
+          ),
+        ],
+      );
+    });
+  }
+}
+
+class _LowLatency4GButton extends StatefulWidget {
+  final String id;
+  final FFI ffi;
+  const _LowLatency4GButton({
+    Key? key,
+    required this.id,
+    required this.ffi,
+  }) : super(key: key);
+
+  @override
+  State<_LowLatency4GButton> createState() => _LowLatency4GButtonState();
+}
+
+class _LowLatency4GButtonState extends State<_LowLatency4GButton> {
+  final RxBool _lowLatencyOn = false.obs;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCurrentQuality();
+  }
+
+  Future<void> _syncCurrentQuality() async {
+    try {
+      final q = await bind.sessionGetImageQuality(
+              sessionId: widget.ffi.sessionId) ??
+          '';
+      if (mounted) {
+        _lowLatencyOn.value = (q == kRemoteImageQualityLow);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggle() async {
+    final enable = !_lowLatencyOn.value;
+    try {
+      await bind.sessionSetImageQuality(
+        sessionId: widget.ffi.sessionId,
+        value: enable ? kRemoteImageQualityLow : kRemoteImageQualityBalanced,
+      );
+      if (mounted) {
+        _lowLatencyOn.value = enable;
+      }
+      showToast(enable
+          ? '4G Low-Latency Mode: ON (Fast response)'
+          : '4G Low-Latency Mode: OFF (Balanced)');
+    } catch (e) {
+      debugPrint('Failed to toggle 4G low-latency mode: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final active = _lowLatencyOn.value;
+      return _IconMenuButton(
+        tooltip: active
+            ? '4G Low-Latency Mode: ON (Click for Balanced)'
+            : '4G Low-Latency Mode: OFF (Click to boost speed)',
+        color: active ? Colors.teal.shade600 : _ToolbarTheme.inactiveColor,
+        hoverColor:
+            active ? Colors.teal.shade500 : _ToolbarTheme.hoverInactiveColor,
+        onPressed: _toggle,
+        icon: const Center(
+          child: Icon(Icons.speed_rounded, size: 18, color: Colors.white),
+        ),
+      );
+    });
   }
 }
 

@@ -7,6 +7,7 @@ import '../../common.dart';
 import '../../common/widgets/chat_page.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
+import '../../utils/github_ota_updater.dart';
 import 'connection_page.dart';
 
 abstract class PageShape extends Widget {
@@ -43,6 +44,9 @@ class HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     initPages();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      GithubOtaUpdater.startupInit(() => mounted ? context : null);
+    });
   }
 
   void initPages() {

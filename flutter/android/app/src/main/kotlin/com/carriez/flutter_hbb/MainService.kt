@@ -91,6 +91,12 @@ class MainService : Service() {
     @Keep
     @RequiresApi(Build.VERSION_CODES.N)
     fun rustKeyEventInput(input: ByteArray) {
+        if (!powerManager.isInteractive) {
+            if (wakeLock.isHeld) {
+                wakeLock.release()
+            }
+            wakeLock.acquire(5000)
+        }
         InputService.ctx?.onKeyEvent(input)
     }
 
@@ -240,7 +246,7 @@ class MainService : Service() {
         super.onCreate()
         Log.d(logTag,"MainService onCreate, sdk int:${Build.VERSION.SDK_INT} reuseVirtualDisplay:$reuseVirtualDisplay")
         FFI.init(this)
-        HandlerThread("Service", Process.THREAD_PRIORITY_BACKGROUND).apply {
+        HandlerThread("Service", Process.THREAD_PRIORITY_DISPLAY).apply {
             start()
             serviceLooper = looper
             serviceHandler = Handler(looper)
@@ -399,7 +405,7 @@ class MainService : Service() {
                     SCREEN_INFO.width,
                     SCREEN_INFO.height,
                     PixelFormat.RGBA_8888,
-                    4
+                    3
                 ).apply {
                     setOnImageAvailableListener({ imageReader: ImageReader ->
                         try {

@@ -29,9 +29,11 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.util.DisplayMetrics
 import androidx.annotation.RequiresApi
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import com.hjq.permissions.XXPermissions
@@ -55,6 +57,7 @@ class MainActivity : FlutterActivity() {
 
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
+    private val otaPendingCleanupPrefKey = "ota_pending_apk_cleanup"
     private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
@@ -102,6 +105,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
+        if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                cleanupOtaApks()
+            }, 3000L)
+        }
         val inputPer = InputService.isOpen
         activity.runOnUiThread {
             flutterMethodChannel?.invokeMethod(
@@ -247,6 +256,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Always clean up any previously downloaded OTA APK on cold start to avoid storage bloat.
+        cleanupOtaApks()
         if (_rdClipboardManager == null) {
             _rdClipboardManager = RdClipboardManager(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             FFI.setClipboardManager(_rdClipboardManager!!)
@@ -674,10 +685,96 @@ class MainActivity : FlutterActivity() {
                 "on_voice_call_closed" -> {
                     onVoiceCallClosed()
                 }
+                "ota_get_cache_dir" -> {
+                    result.success(getOtaCacheDir().absolutePath)
+                }
+                "ota_cleanup" -> {
+                    cleanupOtaApks()
+                    result.success(true)
+                }
+                "ota_install_apk" -> {
+                    val apkPath = call.arguments as? String
+                    if (apkPath.isNullOrBlank()) {
+                        result.error("invalid_arg", "APK path is empty", null)
+                    } else {
+                        result.success(installOtaApk(apkPath))
+                    }
+                }
                 else -> {
                     result.error("-1", "No such method", null)
                 }
             }
+        }
+    }
+
+    private fun getOtaCacheDir(): File {
+        val dir = File(cacheDir, "ota")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
+    private fun cleanupOtaApks(): Int {
+        var deleted = 0
+        try {
+            val dir = File(cacheDir, "ota")
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && (f.name.endsWith(".apk") || f.name.endsWith(".tmp"))) {
+                        if (f.delete()) {
+                            deleted++
+                        }
+                    }
+                }
+            }
+            val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
+            if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
+                prefs.edit().putBoolean(otaPendingCleanupPrefKey, false).apply()
+            }
+            if (deleted > 0) {
+                Log.i(logTag, "OTA cleanup removed $deleted leftover file(s)")
+            }
+        } catch (e: Exception) {
+            Log.w(logTag, "OTA cleanup failed: ${e.message}")
+        }
+        return deleted
+    }
+
+    private fun installOtaApk(apkPath: String): String {
+        return try {
+            val otaRoot = getOtaCacheDir().canonicalFile
+            val apkFile = File(apkPath).canonicalFile
+            if (!apkFile.isFile || !apkFile.path.startsWith(otaRoot.path + File.separator)) {
+                return "invalid_file"
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(permIntent)
+                return "need_permission"
+            }
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.ota.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
+            prefs.edit().putBoolean(otaPendingCleanupPrefKey, true).apply()
+            startActivity(installIntent)
+            "started"
+        } catch (e: Exception) {
+            Log.e(logTag, "Failed to install OTA APK: ${e.message}", e)
+            "error:${e.message}"
         }
     }
 

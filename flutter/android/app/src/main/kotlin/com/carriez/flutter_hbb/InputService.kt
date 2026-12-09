@@ -68,7 +68,10 @@ const val TOUCH_PAN_UPDATE = 5
 const val TOUCH_PAN_END = 6
 
 const val WHEEL_STEP = 120
-const val WHEEL_DURATION = 50L
+const val WHEEL_DURATION = 35L
+const val WHEEL_GAP_MS = 5L
+const val MAX_WHEEL_QUEUE_SIZE = 3
+const val MAX_CONTINUE_GESTURE_MS = 80L
 const val LONG_TAP_DELAY = 200L
 
 class InputService : AccessibilityService() {
@@ -215,22 +218,23 @@ class InputService : AccessibilityService() {
             if (_y == 0) {
                 return
             }
-            if (mouseY < MOUSE_WHEEL_STEP) {
-                return
-            }
-            val path = Path()
-            path.moveTo(mouseX.toFloat(), mouseY.toFloat())
+            val screenH = max(SCREEN_INFO.height * SCREEN_INFO.scale, MOUSE_WHEEL_STEP * 2)
+            val margin = 8
             val deltaY = if (_y < 0) -MOUSE_WHEEL_STEP else MOUSE_WHEEL_STEP
-            path.lineTo(mouseX.toFloat(), (mouseY + deltaY).toFloat())
-            val stroke = GestureDescription.StrokeDescription(
-                path,
-                0,
-                WHEEL_DURATION
-            )
-            val builder = GestureDescription.Builder()
-            builder.addStroke(stroke)
-            wheelActionsQueue.offer(builder.build())
-            consumeWheelActions()
+            val startY = mouseY.coerceIn(margin, screenH - margin)
+            val endY = (startY + deltaY).coerceIn(margin, screenH - margin)
+            if (startY == endY) {
+                // Near top/bottom edge: anchor startY inside bounds so scrolling never hits a dead zone.
+                val adjustedStart = if (deltaY < 0) {
+                    (margin + MOUSE_WHEEL_STEP).coerceAtMost(screenH - margin)
+                } else {
+                    (screenH - margin - MOUSE_WHEEL_STEP).coerceAtLeast(margin)
+                }
+                val adjustedEnd = (adjustedStart + deltaY).coerceIn(margin, screenH - margin)
+                enqueueWheelSwipe(mouseX, adjustedStart, adjustedEnd)
+            } else {
+                enqueueWheelSwipe(mouseX, startY, endY)
+            }
             return
         }
 
@@ -297,24 +301,49 @@ class InputService : AccessibilityService() {
     }
 
     @RequiresApi(Build.VERSION_CODES.N)
-    private fun consumeWheelActions() {
-        if (isWheelActionsPolling) {
-            return
-        } else {
-            isWheelActionsPolling = true
+    private fun enqueueWheelSwipe(x: Int, startY: Int, endY: Int) {
+        val path = Path()
+        path.moveTo(x.toFloat(), startY.toFloat())
+        path.lineTo(x.toFloat(), endY.toFloat())
+        val stroke = GestureDescription.StrokeDescription(
+            path,
+            0,
+            WHEEL_DURATION
+        )
+        val builder = GestureDescription.Builder()
+        builder.addStroke(stroke)
+        synchronized(wheelActionsQueue) {
+            while (wheelActionsQueue.size >= MAX_WHEEL_QUEUE_SIZE) {
+                wheelActionsQueue.poll()
+            }
+            wheelActionsQueue.offer(builder.build())
         }
-        wheelActionsQueue.poll()?.let {
-            dispatchGesture(it, null, null)
+        consumeWheelActions()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private fun consumeWheelActions() {
+        val nextGesture: GestureDescription? = synchronized(wheelActionsQueue) {
+            if (isWheelActionsPolling) {
+                return
+            }
+            val g = wheelActionsQueue.poll()
+            if (g != null) {
+                isWheelActionsPolling = true
+            }
+            g
+        }
+        if (nextGesture != null) {
+            dispatchGesture(nextGesture, null, null)
             timer.purge()
             timer.schedule(object : TimerTask() {
                 override fun run() {
-                    isWheelActionsPolling = false
+                    synchronized(wheelActionsQueue) {
+                        isWheelActionsPolling = false
+                    }
                     consumeWheelActions()
                 }
-            }, WHEEL_DURATION + 10)
-        } ?: let {
-            isWheelActionsPolling = false
-            return
+            }, WHEEL_DURATION + WHEEL_GAP_MS)
         }
     }
 
@@ -356,6 +385,9 @@ class InputService : AccessibilityService() {
         var duration = System.currentTimeMillis() - lastTouchGestureStartTime
         if (duration <= 0) {
             duration = 1
+        }
+        if (willContinue && duration > MAX_CONTINUE_GESTURE_MS) {
+            duration = MAX_CONTINUE_GESTURE_MS
         }
         try {
             if (stroke == null) {
@@ -477,6 +509,8 @@ class InputService : AccessibilityService() {
                 return
             } else if (tryHandlePowerKeyEvent(event)) {
                 return
+            } else if (tryHandleSystemNavKeyEvent(event)) {
+                return
             }
         }
 
@@ -554,6 +588,27 @@ class InputService : AccessibilityService() {
             return true
         }
         return false
+    }
+
+    private fun tryHandleSystemNavKeyEvent(event: KeyEventAndroid): Boolean {
+        val action = when (event.keyCode) {
+            KeyEventAndroid.KEYCODE_BACK -> GLOBAL_ACTION_BACK
+            KeyEventAndroid.KEYCODE_HOME -> GLOBAL_ACTION_HOME
+            KeyEventAndroid.KEYCODE_APP_SWITCH -> GLOBAL_ACTION_RECENTS
+            KeyEventAndroid.KEYCODE_NOTIFICATION -> GLOBAL_ACTION_NOTIFICATIONS
+            KeyEventAndroid.KEYCODE_SLEEP -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    GLOBAL_ACTION_LOCK_SCREEN
+                } else {
+                    return false
+                }
+            }
+            else -> return false
+        }
+        if (event.action == KeyEventAndroid.ACTION_UP) {
+            performGlobalAction(action)
+        }
+        return true
     }
 
     private fun insertAccessibilityNode(list: LinkedList<AccessibilityNodeInfo>, node: AccessibilityNodeInfo) {
