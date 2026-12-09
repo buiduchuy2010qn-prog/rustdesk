@@ -1,9 +1,38 @@
 > [!IMPORTANT]
 > **Fork, Bản quyền & Giấy phép (GNU AGPL-3.0 Attribution Notice):**
 > - Đây là bản **Fork đã chỉnh sửa (Modified Fork)** của dự án mã nguồn mở gốc **[RustDesk](https://github.com/rustdesk/rustdesk)** (`Copyright © Purslane Tech Pte. Ltd. & RustDesk Contributors`, [rustdesk.com](https://rustdesk.com)).
-> - **Người chỉnh sửa fork:** `buiduchuy2010qn-prog` (chỉnh sửa từ ngày `2026-12-09` — tối ưu độ trễ 4G trong lõi Rust, điều khiển PC ↔ Android mượt hơn, thanh công cụ thích ứng từng thiết bị, cập nhật OTA cài đè tự xóa file tạm & CI Windows x64 + Android ARM64).
+> - **Người chỉnh sửa fork:** `buiduchuy2010qn-prog` (chỉnh sửa từ ngày `2026-12-09` — tối ưu độ trễ 4G trong lõi Rust, điều khiển PC ↔ Android mượt hơn, chuột ảo đầy đủ lăn lên/xuống 1 chạm, thanh công cụ thích ứng từng thiết bị, cập nhật OTA cài đè tự xóa file tạm & CI Windows x64 + Android ARM64).
 > - **Giấy phép:** Toàn bộ mã nguồn gốc và phần chỉnh sửa đều tuân thủ giấy phép **[GNU AGPL-3.0](LICENCE)**. Xem chi tiết ghi công và danh sách chỉnh sửa tại **[NOTICE.md](NOTICE.md)**.
 > - Bản fork này không trực thuộc và không được bảo trợ bởi Purslane Tech Pte. Ltd. / đội ngũ RustDesk chính thức.
+
+### Hướng dẫn cài đặt APK Android (khi Google Play Protect hiện cảnh báo chặn)
+
+> [!NOTE]
+> **Vì sao Google Play Protect chặn khi cài tay từ thư mục Download ở Việt Nam?**
+> Tính năng **Chống gian lận nâng cao (Enhanced Fraud Protection)** của Google Play Protect tự động chặn mọi file `.apk` cài ngoài Google Play có khai báo quyền Trợ năng (**`BIND_ACCESSIBILITY_SERVICE`**). RustDesk **bắt buộc cần quyền này** (`InputService` có sẵn từ bản gốc) để máy tính có thể bấm/vuốt điều khiển ngược lại điện thoại Android.
+>
+> **Lưu ý an toàn:** Chỉ tải `.apk` từ mục **[Releases chính chủ của repo này](https://github.com/buiduchuy2010qn-prog/rustdesk/releases)** và đối chiếu mã kiểm tra trong `SHA256SUMS.txt`. Không cài file APK gửi từ người lạ.
+
+- **Cách 1 — Khuyên dùng (chuẩn Developer, không cần tắt Play Protect):**
+  Cắm cáp USB từ điện thoại vào PC (đã bật *Gỡ lỗi USB*) rồi chạy lệnh:
+  ```bash
+  adb install -r rustdesk-1.5.6-aarch64-signed.apk
+  ```
+  *(Cờ `-r` giúp cài đè giữ nguyên cấu hình & dữ liệu cũ.)*
+
+- **Cách 2 — Cài trực tiếp trên điện thoại:**
+  1. Mở **CH Play (Google Play)** → chạm **ảnh đại diện** góc trên phải → **Play Protect** → biểu tượng **Cài đặt (bánh răng)** góc trên phải.
+  2. Tắt tạm mục **"Quét ứng dụng bằng Play Protect"**.
+  3. Mở file `.apk` vừa tải (hoặc bấm **Cập nhật đè ngay** trong mục OTA của app) để cài đặt.
+  4. **Bật lại ngay** mục *"Quét ứng dụng bằng Play Protect"* sau khi cài xong để tiếp tục bảo vệ thiết bị.
+
+- **Cấp quyền Trợ năng (nếu muốn PC điều khiển điện thoại trên Android 13–16):**
+  Nếu mục *RustDesk Input* trong Trợ năng bị mờ và báo **"Cài đặt bị hạn chế"**: vào **Cài đặt điện thoại → Ứng dụng → RustDesk → dấu 3 chấm `⋮` góc trên phải → Cho phép cài đặt bị hạn chế**, sau đó quay lại **Trợ năng → Ứng dụng đã cài đặt → bật RustDesk Input**.
+
+- **Lưu ý lần đầu chuyển từ bản RustDesk gốc sang bản Fork này:**
+  Gỡ bản gốc 1 lần duy nhất trước khi cài bản Fork (do khác khóa ký). Từ bản `1.5.6` trở đi (`1.5.7`, `1.5.8`…), mọi bản phát hành đều ký cùng 1 Release Key cố định để **cài đè OTA trực tiếp** không mất dữ liệu và tự động xóa file `.apk` / `.exe` tạm sau khi cài xong.
+
+---
 
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>

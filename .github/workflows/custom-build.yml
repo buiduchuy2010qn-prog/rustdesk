@@ -538,6 +538,14 @@ jobs:
             - **Cập nhật OTA cài đè thông minh + tự xóa file tạm:** Đánh số phiên bản chuẩn `1.5.6 → 1.5.7 → 1.5.8…`, ký cố định cùng khóa Release để cài đè không mất dữ liệu, tự tìm đúng bản mới nhất theo từng nền tảng và tự xóa sạch file `.apk` / `.exe` sau khi cài xong.
 
             ---
+            ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
+            > **Vì sao bị chặn?** Google Play Protect (*Enhanced Fraud Protection* tại Việt Nam) tự động chặn file `.apk` cài ngoài CH Play có khai báo quyền Trợ năng (`BIND_ACCESSIBILITY_SERVICE`) — đây là quyền có sẵn của bản RustDesk gốc để PC bấm/vuốt điều khiển được điện thoại Android. Chỉ tải APK trực tiếp từ trang Release này và kiểm tra `SHA256SUMS.txt`.
+
+            - **Cách 1 (Khuyên dùng — không cần tắt Play Protect):** Cắm cáp USB vào PC và cài bằng lệnh `adb install -r rustdesk-${{ needs.resolve-meta.outputs.app_version }}-aarch64-signed.apk`.
+            - **Cách 2 (Cài trực tiếp trên điện thoại):** Vào **CH Play → Ảnh đại diện → Play Protect → Cài đặt (⚙️)** → tắt tạm **Quét ứng dụng bằng Play Protect** → cài file `.apk` (hoặc cài đè OTA) → **bật lại ngay** sau khi cài xong.
+            - **Bật quyền Trợ năng (Android 13–16 bị báo *Cài đặt bị hạn chế*):** Vào **Cài đặt máy → Ứng dụng → RustDesk → dấu 3 chấm `⋮` góc trên phải → Cho phép cài đặt bị hạn chế**, rồi quay lại **Trợ năng → Ứng dụng đã cài đặt → bật RustDesk Input**.
+
+            ---
             ### Giấy phép & Bản quyền (GNU AGPL-3.0)
             - **Dự án gốc (Upstream):** [rustdesk/rustdesk](https://github.com/rustdesk/rustdesk) — Copyright © Purslane Tech Pte. Ltd. & RustDesk Contributors ([rustdesk.com](https://rustdesk.com)).
             - **Bản Fork đã chỉnh sửa (Modified Fork):** [buiduchuy2010qn-prog/rustdesk](https://github.com/buiduchuy2010qn-prog/rustdesk) (chỉnh sửa từ `2026-12-09`, xem chi tiết tại [`NOTICE.md`](https://github.com/buiduchuy2010qn-prog/rustdesk/blob/master/NOTICE.md)).
