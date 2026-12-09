@@ -141,7 +141,7 @@ jobs:
         working-directory: flutter
         shell: bash
         run: |
-          dart analyze --no-fatal-infos --no-fatal-warnings \
+          dart analyze --no-fatal-warnings \
             lib/utils/github_ota_updater.dart \
             lib/desktop/widgets/remote_toolbar.dart \
             lib/desktop/pages/desktop_setting_page.dart \
@@ -156,6 +156,11 @@ jobs:
           toolchain: ${{ env.SCITER_RUST_VERSION }}
           targets: x86_64-pc-windows-msvc
           components: "rustfmt"
+
+      - name: Cache Rust build artifacts (Windows x64)
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: win-x64-rustdesk
 
       - name: Setup vcpkg with GitHub Actions binary cache
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
@@ -369,6 +374,11 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: "rustfmt"
+
+      - name: Cache Rust build artifacts (Android ARM64)
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: android-arm64-rustdesk
 
       - name: Build RustDesk Android arm64 native library
         env:
