@@ -825,6 +825,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     ));
     toolbarItems.add(_LowLatency4GButton(id: widget.id, ffi: widget.ffi));
     toolbarItems.add(_NetworkHudButton(ffi: widget.ffi));
+    toolbarItems.add(_ScreenOffPrivacyButton(id: widget.id, ffi: widget.ffi));
 
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
@@ -1213,6 +1214,99 @@ class _NetworkHudButton extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+class _ScreenOffPrivacyButton extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  const _ScreenOffPrivacyButton({
+    Key? key,
+    required this.id,
+    required this.ffi,
+  }) : super(key: key);
+
+  String? _pickPreferredImpl(PeerInfo pi) {
+    final raw =
+        pi.platformAdditions[kPlatformAdditionsSupportedPrivacyModeImpl];
+    if (raw == null) return kPrivacyModeImplMag;
+    if (raw is! List || raw.isEmpty) return null;
+    final keys = <String>[];
+    for (final item in raw) {
+      if (item is List && item.isNotEmpty && item[0] is String) {
+        keys.add(item[0] as String);
+      }
+    }
+    if (keys.isEmpty) return null;
+    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
+      return kPrivacyModeImplVirtualDisplay;
+    }
+    if (keys.contains(kPrivacyModeImplExcludeFromCapture)) {
+      return kPrivacyModeImplExcludeFromCapture;
+    }
+    if (keys.contains(kPrivacyModeImplMag)) {
+      return kPrivacyModeImplMag;
+    }
+    return keys.first;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final privacyModeState = PrivacyModeState.find(id);
+    return Obx(() {
+      if (!ffi.ffiModel.pi.isSet.value) {
+        return const Offstage();
+      }
+      final ffiModel = ffi.ffiModel;
+      final isOn = privacyModeState.isNotEmpty;
+      final canControl = !ffiModel.isPeerAndroid &&
+          !ffiModel.viewOnly &&
+          ffiModel.keyboard &&
+          ffiModel.pi.features.privacyMode &&
+          ffiModel.permissions['privacy_mode'] != false;
+      if (!canControl && !isOn) {
+        return const Offstage();
+      }
+      return _IconMenuButton(
+        tooltip: isOn
+            ? 'Màn hình máy đích đang TẮT (Bấm để bật sáng lại)'
+            : 'Tắt màn hình máy đích (ưu tiên Mode 2 Màn hình ảo)',
+        color: isOn ? Colors.amber.shade700 : _ToolbarTheme.inactiveColor,
+        hoverColor:
+            isOn ? Colors.amber.shade600 : _ToolbarTheme.hoverInactiveColor,
+        onPressed: () {
+          if (isOn) {
+            bind.sessionTogglePrivacyMode(
+              sessionId: ffi.sessionId,
+              implKey: privacyModeState.value,
+              on: false,
+            );
+            showToast('Đang bật sáng lại màn hình máy đích...');
+            return;
+          }
+          final impl = _pickPreferredImpl(ffiModel.pi);
+          if (impl == null) {
+            showToast('Máy đích chưa hỗ trợ tắt màn hình (Privacy Mode).');
+            return;
+          }
+          bind.sessionTogglePrivacyMode(
+            sessionId: ffi.sessionId,
+            implKey: impl,
+            on: true,
+          );
+          showToast(impl == kPrivacyModeImplVirtualDisplay
+              ? 'Đang tắt hẳn màn hình máy đích (Mode 2 - Màn hình ảo)...'
+              : 'Đang che đen màn hình máy đích (Mode 1)...');
+        },
+        icon: Center(
+          child: Icon(
+            isOn ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+            size: 18,
+            color: Colors.white,
+          ),
+        ),
+      );
+    });
   }
 }
 

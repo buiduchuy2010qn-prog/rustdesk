@@ -1173,6 +1173,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   }
 
   defaultDisplaySection() {
+    final autoScreenOff =
+        bind.mainGetLocalOption(key: kOptionAutoPrivacyScreenOff) == 'Y';
     return SettingsSection(
       title: Text(translate("Display Settings")),
       tiles: [
@@ -1184,7 +1186,30 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
               Navigator.push(context, MaterialPageRoute(builder: (context) {
                 return _DisplayPage();
               }));
-            })
+            }),
+        SettingsTile.switchTile(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Tự tắt màn hình PC khi điều khiển'),
+              Text(
+                'Ưu tiên Mode 2 (Màn hình ảo) để tắt hẳn đèn nền laptop; tự bật sáng lại khi thoát phiên.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          leading: const Icon(Icons.visibility_off_rounded),
+          initialValue: autoScreenOff,
+          onToggle: (v) async {
+            await bind.mainSetLocalOption(
+              key: kOptionAutoPrivacyScreenOff,
+              value: v ? 'Y' : 'N',
+            );
+            if (mounted) {
+              setState(() {});
+            }
+          },
+        ),
       ],
     );
   }

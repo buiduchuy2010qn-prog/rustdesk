@@ -94,6 +94,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showQuickShortcuts = false;
   bool _forceLandscape = false;
   bool _showMiniHud = false;
+  bool _autoScreenOffApplied = false;
   Timer? _holdScrollTimer;
   final RxBool _lowLatency4G = false.obs;
   String _value = '';
@@ -165,6 +166,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // what we want here.
       if (mounted) {
         _syncLowLatency4GState();
+        Future.delayed(
+            const Duration(milliseconds: 600), _applyAutoScreenOffIfEnabled);
         toolbarControls(context, widget.id, gFFI);
         // Mobile has no DesktopTabController, so tab-switch shortcuts will
         // log a no-handler debug line if a user binds one.
@@ -675,6 +678,112 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _holdScrollTimer = null;
   }
 
+  String? _pickPreferredPrivacyModeImpl(PeerInfo pi) {
+    final raw =
+        pi.platformAdditions[kPlatformAdditionsSupportedPrivacyModeImpl];
+    if (raw == null) return kPrivacyModeImplMag;
+    if (raw is! List || raw.isEmpty) return null;
+    final keys = <String>[];
+    for (final item in raw) {
+      if (item is List && item.isNotEmpty && item[0] is String) {
+        keys.add(item[0] as String);
+      }
+    }
+    if (keys.isEmpty) return null;
+    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
+      return kPrivacyModeImplVirtualDisplay;
+    }
+    if (keys.contains(kPrivacyModeImplExcludeFromCapture)) {
+      return kPrivacyModeImplExcludeFromCapture;
+    }
+    if (keys.contains(kPrivacyModeImplMag)) {
+      return kPrivacyModeImplMag;
+    }
+    return keys.first;
+  }
+
+  void _applyAutoScreenOffIfEnabled() {
+    if (!mounted || _autoScreenOffApplied) return;
+    _autoScreenOffApplied = true;
+    if (bind.mainGetLocalOption(key: kOptionAutoPrivacyScreenOff) != 'Y') {
+      return;
+    }
+    final ffiModel = gFFI.ffiModel;
+    if (ffiModel.isPeerAndroid ||
+        ffiModel.viewOnly ||
+        !ffiModel.keyboard ||
+        !ffiModel.pi.features.privacyMode ||
+        ffiModel.permissions['privacy_mode'] == false) {
+      return;
+    }
+    if (PrivacyModeState.find(widget.id).isNotEmpty) {
+      return;
+    }
+    _toggleRemoteScreenOff(autoTriggered: true);
+  }
+
+  void _toggleRemoteScreenOff({bool autoTriggered = false}) {
+    final ffiModel = gFFI.ffiModel;
+    final privacyModeState = PrivacyModeState.find(widget.id);
+    if (privacyModeState.isNotEmpty) {
+      bind.sessionTogglePrivacyMode(
+        sessionId: sessionId,
+        implKey: privacyModeState.value,
+        on: false,
+      );
+      showToast('Đang bật sáng lại màn hình PC...');
+      return;
+    }
+    if (ffiModel.isPeerAndroid ||
+        ffiModel.viewOnly ||
+        !ffiModel.keyboard ||
+        !ffiModel.pi.features.privacyMode ||
+        ffiModel.permissions['privacy_mode'] == false) {
+      if (!autoTriggered) {
+        showToast(
+            'PC chưa bật "Cho phép chế độ riêng tư" trong Cài đặt → Bảo mật.');
+      }
+      return;
+    }
+    final impl = _pickPreferredPrivacyModeImpl(ffiModel.pi);
+    if (impl == null) {
+      if (!autoTriggered) {
+        showToast('Máy đích chưa hỗ trợ tắt màn hình (Privacy Mode).');
+      }
+      return;
+    }
+    bind.sessionTogglePrivacyMode(
+      sessionId: sessionId,
+      implKey: impl,
+      on: true,
+    );
+    if (impl == kPrivacyModeImplVirtualDisplay) {
+      showToast(autoTriggered
+          ? 'Tự tắt hẳn màn hình PC (Mode 2 - Màn hình ảo)'
+          : 'Đang tắt hẳn màn hình PC (Mode 2 - Màn hình ảo)...');
+    } else {
+      showToast(autoTriggered
+          ? 'Tự che đen màn hình PC (Mode 1)'
+          : 'Đang che đen màn hình PC (Mode 1 — cài Màn hình ảo trên PC để tắt hẳn đèn nền)');
+    }
+  }
+
+  Future<void> _toggleAutoScreenOffPref() async {
+    final cur =
+        bind.mainGetLocalOption(key: kOptionAutoPrivacyScreenOff) == 'Y';
+    final next = !cur;
+    await bind.mainSetLocalOption(
+      key: kOptionAutoPrivacyScreenOff,
+      value: next ? 'Y' : 'N',
+    );
+    if (mounted) {
+      setState(() {});
+    }
+    showToast(next
+        ? 'Tự tắt màn hình PC khi kết nối: BẬT'
+        : 'Tự tắt màn hình PC khi kết nối: TẮT');
+  }
+
   Widget _buildMiniNetworkHud() {
     if (!_showMiniHud) {
       return const Offstage();
@@ -900,6 +1009,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               holdScrollChip('Cuộn ↓', -1),
               chip('HUD', () => setState(() => _showMiniHud = !_showMiniHud),
                   active: _showMiniHud),
+              Obx(() {
+                final screenOff = PrivacyModeState.find(widget.id).isNotEmpty;
+                return chip(
+                  screenOff ? 'Bật màn PC' : 'Tắt màn PC',
+                  _toggleRemoteScreenOff,
+                  active: screenOff,
+                );
+              }),
               chip('Del', () => inputModel.inputKey('VK_DELETE')),
               chip('Enter', () => inputModel.inputKey('VK_RETURN')),
               chip('', () => inputModel.inputKey('VK_LEFT'),
@@ -1073,6 +1190,38 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       }
                                     }),
                                   ),
+                                  Obx(() {
+                                    final screenOff =
+                                        PrivacyModeState.find(widget.id)
+                                            .isNotEmpty;
+                                    if (!gFFI.ffiModel.pi.isSet.value &&
+                                        !screenOff) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final canPrivacy = gFFI
+                                            .ffiModel.pi.features.privacyMode &&
+                                        gFFI.ffiModel
+                                                .permissions['privacy_mode'] !=
+                                            false;
+                                    if (!canPrivacy && !screenOff) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return GestureDetector(
+                                      onLongPress: _toggleAutoScreenOffPref,
+                                      child: _compactBarBtn(
+                                        tooltip: screenOff
+                                            ? 'Màn PC đang TẮT (Chạm: bật sáng | Giữ: tự tắt khi nối)'
+                                            : 'Tắt màn hình PC (Chạm: tắt ngay | Giữ: tự tắt khi nối)',
+                                        color: screenOff
+                                            ? Colors.amberAccent
+                                            : Colors.white,
+                                        icon: Icon(screenOff
+                                            ? Icons.visibility_rounded
+                                            : Icons.visibility_off_rounded),
+                                        onPressed: _toggleRemoteScreenOff,
+                                      ),
+                                    );
+                                  }),
                                 ]) +
                       [
                         Obx(() => GestureDetector(

@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 const String kOtaRepoOwner = 'buiduchuy2010qn-prog';
 const String kOtaRepoName = 'rustdesk';
 // Automatically stamped by .github/workflows/custom-build.yml during CI build.
-const String kCurrentOtaTag = '1.5.8';
+const String kCurrentOtaTag = '1.5.9';
 
 class GithubOtaRelease {
   final String tagName;

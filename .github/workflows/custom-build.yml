@@ -181,6 +181,7 @@ jobs:
         shell: bash
         run: |
           dart analyze --no-fatal-warnings \
+            lib/consts.dart \
             lib/utils/github_ota_updater.dart \
             lib/desktop/widgets/remote_toolbar.dart \
             lib/desktop/pages/desktop_setting_page.dart \
@@ -377,6 +378,7 @@ jobs:
         shell: bash
         run: |
           dart analyze --no-fatal-warnings \
+            lib/consts.dart \
             lib/utils/github_ota_updater.dart \
             lib/desktop/widgets/remote_toolbar.dart \
             lib/desktop/pages/desktop_setting_page.dart \
@@ -551,10 +553,10 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Thanh công cụ Android gọn không cần vuốt + Xoay ngang 1 chạm + Giữ cuộn liên tục:** Thu gọn kích thước nút thanh đáy và đưa nút **🎯 Chuột ảo đầy đủ** + **🖱️/👆 Chuột/Chạm** lên ngay đầu để thấy trọn trên màn hình dọc; thêm nút **🔄 Xoay ngang nhanh 1 chạm** (tự khôi phục khi thoát phiên) và hỗ trợ **nhấn giữ `Cuộn ↑` / `Cuộn ↓`** để cuộn trang liên tục.
-            - **HUD tốc độ mạng Live (P2P/Relay • ms • FPS) + Kết nối lại nhanh 4G ↔ Wi-Fi:** Tự bật thanh HUD mini trong suốt góc trên khi bật **⏱️ 4G Low-Latency** (nhấn giữ nút `⏱️` hoặc bấm chip `HUD` để bật/tắt; có thêm nút HUD 1 chạm trên thanh công cụ PC); tối ưu `rendezvous_mediator.rs` tự kết nối lại chỉ trong **2s** (thay vì đợi 18s) khi chuyển sóng 4G ↔ Wi-Fi trên Android/Windows.
-            - **Bảo mật OTA xác thực mã băm SHA-256 tự động:** Tự đối chiếu mã SHA-256 từ GitHub digest / `SHA256SUMS.txt` bằng native Kotlin `MessageDigest` (Android) & `certutil` (Windows) trước khi cho phép cài đè — tự xóa ngay nếu file tải lỗi trên 4G.
-            - **Đồng bộ 2 bản vá gốc từ `rustdesk/rustdesk` & CI tăng tốc:** Gộp bản vá Windows format-string (`#17527`) và named mapping portable service (`#17516`), thêm cache Gradle + tự thử lại trong GitHub Actions chống lỗi Maven 429.
+            - **Tắt màn hình PC/Laptop 1 chạm & Tự tắt màn khi kết nối từ điện thoại:** Thêm nút **👁️ Tắt màn PC** ngay thanh công cụ đáy Android (và chip `Tắt màn PC` trong dãy phím tắt `⌘` + nút 1 chạm trên thanh công cụ PC) — tự động ưu tiên **Mode 2 (Màn hình ảo / Virtual Display)** để **tắt hẳn đèn nền laptop**, tiết kiệm pin và bảo vệ tấm nền, tự bật sáng lại khi ngắt kết nối.
+            - **Công tắc "Tự tắt màn hình PC khi điều khiển":** Bật nhanh bằng cách **nhấn giữ nút 👁️** trên thanh đáy hoặc trong **Cài đặt → Cài đặt hiển thị** trên điện thoại — mỗi lần kết nối vào laptop là màn hình laptop tự tắt ngay.
+            - **Thanh công cụ Android gọn không cần vuốt + Xoay ngang 1 chạm + Giữ cuộn liên tục:** Đưa **🎯 Chuột ảo đầy đủ** + **🖱️/👆** lên đầu, **🔄 Xoay ngang nhanh 1 chạm**, nhấn giữ `Cuộn ↑/↓` trôi liên tục, HUD mini tốc độ mạng (`P2P/Relay • ms • FPS • 4G`).
+            - **Lõi Rust 4G mượt + OTA xác thực SHA-256 tự động:** Tự kết nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, xác thực mã băm SHA-256 trước khi cài đè & tự xóa file tạm sau khi cài.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
