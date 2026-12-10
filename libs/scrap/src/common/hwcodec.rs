@@ -427,6 +427,7 @@ impl HwRamDecoder {
         match self.info.format {
             DataFormat::H264 => CodecFormat::H264,
             DataFormat::H265 => CodecFormat::H265,
+            _ => CodecFormat::Unknown,
         }
     }
 
