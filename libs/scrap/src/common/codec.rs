@@ -772,10 +772,42 @@ impl Decoder {
     ) -> ResultType<bool> {
         let mut ret = false;
         for h264 in frames.frames.iter() {
-            for image in decoder.decode(&h264.data)? {
-                // TODO: just process the last frame
-                if image.to_fmt(rgb, i420).is_ok() {
-                    ret = true;
+            let decode_res: ResultType<bool> = match decoder.decode(&h264.data) {
+                Ok(images) => {
+                    let mut got = false;
+                    for image in images {
+                        // TODO: just process the last frame
+                        if image.to_fmt(rgb, i420).is_ok() {
+                            got = true;
+                        }
+                    }
+                    Ok(got)
+                }
+                Err(e) => Err(e),
+            };
+            match decode_res {
+                Ok(got) => {
+                    if got {
+                        ret = true;
+                        #[cfg(target_os = "android")]
+                        decoder.on_decode_ok();
+                    }
+                }
+                Err(e) => {
+                    #[cfg(target_os = "android")]
+                    if decoder.is_android_mediacodec() && decoder.on_decode_err_or_fallback() {
+                        if !decoder.is_android_mediacodec() {
+                            if let Ok(images) = decoder.decode(&h264.data) {
+                                for image in images {
+                                    if image.to_fmt(rgb, i420).is_ok() {
+                                        ret = true;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    return Err(e);
                 }
             }
         }

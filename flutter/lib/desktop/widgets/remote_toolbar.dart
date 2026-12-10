@@ -1238,14 +1238,14 @@ class _ScreenOffPrivacyButton extends StatelessWidget {
       }
     }
     if (keys.isEmpty) return null;
-    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
-      return kPrivacyModeImplVirtualDisplay;
+    if (keys.contains(kPrivacyModeImplMag)) {
+      return kPrivacyModeImplMag;
     }
     if (keys.contains(kPrivacyModeImplExcludeFromCapture)) {
       return kPrivacyModeImplExcludeFromCapture;
     }
-    if (keys.contains(kPrivacyModeImplMag)) {
-      return kPrivacyModeImplMag;
+    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
+      return kPrivacyModeImplVirtualDisplay;
     }
     return keys.first;
   }
@@ -1270,7 +1270,7 @@ class _ScreenOffPrivacyButton extends StatelessWidget {
       return _IconMenuButton(
         tooltip: isOn
             ? 'Màn hình máy đích đang TẮT (Bấm để bật sáng lại)'
-            : 'Tắt màn hình máy đích (ưu tiên Mode 2 Màn hình ảo)',
+            : 'Tắt màn hình máy đích (Mode 1 an toàn, không đổi driver)',
         color: isOn ? Colors.amber.shade700 : _ToolbarTheme.inactiveColor,
         hoverColor:
             isOn ? Colors.amber.shade600 : _ToolbarTheme.hoverInactiveColor,
@@ -1296,7 +1296,7 @@ class _ScreenOffPrivacyButton extends StatelessWidget {
           );
           showToast(impl == kPrivacyModeImplVirtualDisplay
               ? 'Đang tắt hẳn màn hình máy đích (Mode 2 - Màn hình ảo)...'
-              : 'Đang che đen màn hình máy đích (Mode 1)...');
+              : 'Đang tắt đen màn hình máy đích (Mode 1 an toàn)...');
         },
         icon: Center(
           child: Icon(

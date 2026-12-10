@@ -690,14 +690,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       }
     }
     if (keys.isEmpty) return null;
-    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
-      return kPrivacyModeImplVirtualDisplay;
+    // Prefer Mode 1 (Windows Magnification API) first: instant 0.2s black-out,
+    // 100% pure software (zero display-driver change or Virtual Display conflicts).
+    if (keys.contains(kPrivacyModeImplMag)) {
+      return kPrivacyModeImplMag;
     }
     if (keys.contains(kPrivacyModeImplExcludeFromCapture)) {
       return kPrivacyModeImplExcludeFromCapture;
     }
-    if (keys.contains(kPrivacyModeImplMag)) {
-      return kPrivacyModeImplMag;
+    if (keys.contains(kPrivacyModeImplVirtualDisplay)) {
+      return kPrivacyModeImplVirtualDisplay;
     }
     return keys.first;
   }
@@ -763,8 +765,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           : 'Đang tắt hẳn màn hình PC (Mode 2 - Màn hình ảo)...');
     } else {
       showToast(autoTriggered
-          ? 'Tự che đen màn hình PC (Mode 1)'
-          : 'Đang che đen màn hình PC (Mode 1 — cài Màn hình ảo trên PC để tắt hẳn đèn nền)');
+          ? 'Tự tắt đen màn hình PC (Mode 1 an toàn)'
+          : 'Đang tắt đen màn hình PC (Mode 1 an toàn — bấm lại để sáng ngay)');
     }
   }
 

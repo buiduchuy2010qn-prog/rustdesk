@@ -3440,11 +3440,13 @@ impl LoginConfigHandler {
             };
             msg.custom_image_quality = quality << 8;
         }
-        // Apply zero-config smooth FPS defaults (60 FPS P2P / 45 FPS Relay) on fresh installs
-        // across all quality presets while respecting explicit user custom-fps overrides.
+        // Apply zero-config smooth FPS defaults (60 FPS P2P / 45 FPS Relay) on fresh and
+        // upgraded installs across preset modes (ignoring legacy auto-saved "30"), while
+        // still honoring explicit custom-fps overrides.
         let target_fps = resolve_target_fps(
             self.options.get("custom-fps").map(|s| s.as_str()),
             allow_more,
+            q == "custom",
         );
         msg.custom_fps = target_fps;
         *self.custom_fps.lock().unwrap() = Some(target_fps as _);
@@ -5664,16 +5666,26 @@ async fn udp_nat_connect(
 pub(crate) const DEFAULT_DIRECT_FPS: i32 = 60;
 pub(crate) const DEFAULT_RELAY_FPS: i32 = 45;
 
-pub(crate) fn resolve_target_fps(configured_fps: Option<&str>, allow_more: bool) -> i32 {
+pub(crate) fn resolve_target_fps(
+    configured_fps: Option<&str>,
+    allow_more: bool,
+    is_custom_quality: bool,
+) -> i32 {
     let default_fps = if allow_more {
         DEFAULT_DIRECT_FPS
     } else {
         DEFAULT_RELAY_FPS
     };
-    let mut fps = configured_fps
+    let parsed = configured_fps
         .and_then(|s| s.trim().parse::<i32>().ok())
-        .filter(|&v| (1..=120).contains(&v))
-        .unwrap_or(default_fps);
+        .filter(|&v| (1..=120).contains(&v));
+    // Older RustDesk builds auto-persisted `custom-fps = '30'` into peer TOMLs even when
+    // using preset quality modes (balanced/best/low). Upgrade legacy 30 -> 60/45 in presets.
+    let mut fps = match parsed {
+        Some(30) if !is_custom_quality => default_fps,
+        Some(v) => v,
+        None => default_fps,
+    };
     if !allow_more && fps > DEFAULT_RELAY_FPS {
         fps = DEFAULT_RELAY_FPS;
     }
@@ -6056,12 +6068,27 @@ mod kx_tests {
 
     #[test]
     fn test_resolve_target_fps_zero_config_and_overrides() {
-        assert_eq!(resolve_target_fps(None, true), DEFAULT_DIRECT_FPS);
-        assert_eq!(resolve_target_fps(None, false), DEFAULT_RELAY_FPS);
-        assert_eq!(resolve_target_fps(Some("24"), true), 24);
-        assert_eq!(resolve_target_fps(Some("24"), false), 24);
-        assert_eq!(resolve_target_fps(Some("90"), true), 90);
-        assert_eq!(resolve_target_fps(Some("90"), false), DEFAULT_RELAY_FPS);
-        assert_eq!(resolve_target_fps(Some("invalid"), true), DEFAULT_DIRECT_FPS);
+        assert_eq!(resolve_target_fps(None, true, false), DEFAULT_DIRECT_FPS);
+        assert_eq!(resolve_target_fps(None, false, false), DEFAULT_RELAY_FPS);
+        assert_eq!(
+            resolve_target_fps(Some("30"), true, false),
+            DEFAULT_DIRECT_FPS
+        );
+        assert_eq!(
+            resolve_target_fps(Some("30"), false, false),
+            DEFAULT_RELAY_FPS
+        );
+        assert_eq!(resolve_target_fps(Some("30"), true, true), 30);
+        assert_eq!(resolve_target_fps(Some("24"), true, false), 24);
+        assert_eq!(resolve_target_fps(Some("24"), false, false), 24);
+        assert_eq!(resolve_target_fps(Some("90"), true, true), 90);
+        assert_eq!(
+            resolve_target_fps(Some("90"), false, true),
+            DEFAULT_RELAY_FPS
+        );
+        assert_eq!(
+            resolve_target_fps(Some("invalid"), true, false),
+            DEFAULT_DIRECT_FPS
+        );
     }
 }

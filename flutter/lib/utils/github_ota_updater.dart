@@ -71,6 +71,7 @@ class GithubOtaUpdater {
               if (lower.endsWith('.exe') ||
                   lower.endsWith('.tmp') ||
                   lower.endsWith('.cmd') ||
+                  lower.endsWith('.ps1') ||
                   lower.endsWith('.bat')) {
                 try {
                   await entity.delete();
@@ -615,49 +616,61 @@ class GithubOtaUpdater {
     }
   }
 
-  /// Applies overwrite update on Windows and deletes both the downloaded EXE
-  /// and the helper script automatically after installation completes.
+  /// Applies overwrite update on Windows silently via hidden PowerShell (`Wait-Process`)
+  /// and deletes both the downloaded EXE and the helper script automatically after completion.
+  /// Avoids cmd.exe + `tasklist | findstr` under `chcp 65001` which can pop up and hang on Windows 11.
   static Future<void> _applyWindowsOverwriteAndSelfClean(
       String downloadedExePath) async {
     final otaDir = _windowsOtaDir();
-    final scriptPath = p.join(otaDir.path, 'apply_ota_update.cmd');
+    final scriptPath = p.join(otaDir.path, 'apply_ota_update.ps1');
     final isInstalled = bind.mainIsInstalled();
     final currentPid = pid;
-    final safeDownloadedExe = downloadedExePath.replaceAll('%', '%%');
-    final launchArgs = isInstalled ? ' --update' : '';
+    final escapedExe = downloadedExePath.replaceAll("'", "''");
+    final installArg = isInstalled ? '--update' : '';
 
-    // Notes:
-    // - `chcp 65001 >nul` ensures UTF-8 paths (e.g. Vietnamese Windows usernames) resolve cleanly.
-    // - `ping -n 2 127.0.0.1 >nul` is used instead of `timeout /t` because `timeout` fails
-    //   immediately when launched detached without a console stdin.
-    // - Both installed (`--update`) and portable (self-extracting to %LOCALAPPDATA%\RustDesk)
-    //   run the downloaded self-extracting EXE directly, then delete it and self-delete the script.
-    final scriptContent = '@echo off\r\n'
-        'chcp 65001 >nul\r\n'
-        'setlocal\r\n'
-        'set /a tries=0\r\n'
-        ':waitloop\r\n'
-        'set /a tries+=1\r\n'
-        'if %tries% GTR 25 goto runupdate\r\n'
-        'tasklist /FI "PID eq $currentPid" /NH 2>nul | findstr /R /C:" $currentPid " >nul\r\n'
-        'if not errorlevel 1 (\r\n'
-        '  ping -n 2 127.0.0.1 >nul\r\n'
-        '  goto waitloop\r\n'
-        ')\r\n'
-        ':runupdate\r\n'
-        'start /wait "" "$safeDownloadedExe"$launchArgs\r\n'
-        'ping -n 3 127.0.0.1 >nul\r\n'
-        'del /f /q "$safeDownloadedExe" >nul 2>&1\r\n'
-        '(goto) 2>nul & del /f /q "%~f0"\r\n';
+    // Write UTF-8 with BOM so Windows PowerShell 5.1 parses Vietnamese user paths reliably.
+    final scriptContent = '\uFEFF'
+        '\$ErrorActionPreference = "SilentlyContinue"\r\n'
+        '\$targetPid = $currentPid\r\n'
+        '\$exePath = \'$escapedExe\'\r\n'
+        '\$installArg = \'$installArg\'\r\n'
+        'try { Wait-Process -Id \$targetPid -Timeout 20 -ErrorAction SilentlyContinue } catch {}\r\n'
+        'Start-Sleep -Milliseconds 600\r\n'
+        'try {\r\n'
+        '  if (\$installArg -ne \'\') {\r\n'
+        '    \$proc = Start-Process -FilePath \$exePath -ArgumentList \$installArg -PassThru\r\n'
+        '  } else {\r\n'
+        '    \$proc = Start-Process -FilePath \$exePath -PassThru\r\n'
+        '  }\r\n'
+        '  if (\$proc) {\r\n'
+        '    try { Wait-Process -Id \$proc.Id -Timeout 120 -ErrorAction SilentlyContinue } catch {}\r\n'
+        '  }\r\n'
+        '} catch {}\r\n'
+        'Start-Sleep -Seconds 6\r\n'
+        'for (\$i = 0; \$i -lt 5; \$i++) {\r\n'
+        '  if (-not (Test-Path -LiteralPath \$exePath)) { break }\r\n'
+        '  Remove-Item -LiteralPath \$exePath -Force -ErrorAction SilentlyContinue\r\n'
+        '  if (Test-Path -LiteralPath \$exePath) { Start-Sleep -Seconds 3 }\r\n'
+        '}\r\n'
+        'Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue\r\n';
 
     await File(scriptPath).writeAsString(scriptContent, flush: true);
-    showToast('Đang cài đè bản mới và sẽ tự xóa file tạm...');
+    showToast('Đang cài đè bản mới ngầm và sẽ tự xóa file tạm...');
     try {
       await rustDeskWinManager.closeAllSubWindows();
     } catch (_) {}
     await Process.start(
-      'cmd.exe',
-      ['/c', scriptPath],
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ],
       mode: ProcessStartMode.detached,
       runInShell: false,
     );

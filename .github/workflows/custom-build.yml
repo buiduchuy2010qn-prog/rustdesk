@@ -553,11 +553,10 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Mặc định 60 FPS (P2P) / 45 FPS (Relay) ngay từ lần cài mới (Zero-Config Smoothness):** Mở khóa giới hạn cứng 30 FPS mặc định ngay cả ở chế độ `Cân bằng` (không bắt người dùng tự đổi sang `Tùy chỉnh`), đồng bộ với bộ điều tốc giải mã `fps_control` và vẫn giữ `VideoQoS ABR` tự hạ bitrate/FPS khi sóng 4G yếu để không vỡ hình.
-            - **Windows 1 ms High-Res Frame Pacing + ưu tiên luồng phát hình (RAII):** Tự bật `timeBeginPeriod(1)` và nâng ưu tiên luồng chụp/mã hóa (`THREAD_PRIORITY_ABOVE_NORMAL`) trong lúc đang có kết nối để triệt tiêu giật nhịp 15.6 ms ở 60 FPS; tự trả về mặc định ngay khi ngắt kết nối để không hao pin laptop khi chờ.
-            - **Tăng bộ đệm UDP Socket P2P/KCP (4 MB Windows / 2 MB Android):** Hạn chế rớt gói khung keyframe 60 FPS ở tầng nhân hệ điều hành (vốn mặc định chỉ 64 KB trên Windows).
-            - **Tắt màn hình PC/Laptop 1 chạm & Tự tắt màn khi điều khiển (Mode 2 Virtual Display):** Nút **👁️ Tắt màn PC** ngay thanh đáy Android, nhấn giữ để bật tự động tắt màn hình laptop khi kết nối.
-            - **Thanh công cụ Android gọn không cần vuốt + Chuột ảo đầy đủ + Xoay ngang 1 chạm + OTA xác thực SHA-256 tự động:** Tự nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, tự xác thực SHA-256 và xóa file tạm sau khi cài đè.
+            - **Bật giải mã phần cứng Android `MediaCodec` (`h264_mediacodec` / `hevc_mediacodec`, ưu tiên `low_latency`) thật sự:** Khắc phục lỗi bản gốc bỏ trống `ram_decode` trên Android khiến điện thoại phải giải mã H.265 bằng CPU không NEON (tụt còn 22–27 FPS). Có tự động chuyển êm về phần mềm nếu gặp ROM không tương thích, tuyệt đối không gây màn đen.
+            - **Mở khóa 60 FPS thật cho cả máy đã cài bản cũ (`kDefaultFps = 60`):** Bỏ qua giá trị `custom-fps = '30'` cũ tự lưu ở các chế độ mặc định (`Cân bằng`/`Tốt nhất`/`Thấp`), tự chạy **60 FPS (P2P) / 45 FPS (Relay)** kết hợp **Windows 1 ms Frame Pacing (RAII)** và **bộ đệm UDP 4 MB / 2 MB**.
+            - **Tắt màn hình PC 1 chạm an toàn tuyệt đối (ưu tiên Mode 1):** Phủ đen tức thì trong 0.2s bằng Windows Magnification API (100% phần mềm, không đổi driver màn hình, không xung đột với `Parsec Virtual Display`, không lo treo 20s hay hỏng máy; vẫn giữ Mode 2 trong menu Màn hình nếu muốn dùng).
+            - **Sửa dứt điểm lỗi cửa sổ đen `findstr` khi cập nhật OTA trên Windows:** Chuyển sang PowerShell chạy ngầm hoàn toàn (`-WindowStyle Hidden` + `Wait-Process`), cài đè mượt, tự xác thực SHA-256 và tự xóa sạch file tạm.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
