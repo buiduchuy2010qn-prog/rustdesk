@@ -1032,10 +1032,78 @@ fn run(vs: VideoService) -> ResultType<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+mod win_frame_pacing {
+    use core::ffi::c_void;
+
+    const TIMERR_NOERROR: u32 = 0;
+    const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+    const THREAD_PRIORITY_ERROR_RETURN: i32 = i32::MAX;
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(uPeriod: u32) -> u32;
+        fn timeEndPeriod(uPeriod: u32) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn GetThreadPriority(hThread: *mut c_void) -> i32;
+        fn SetThreadPriority(hThread: *mut c_void, nPriority: i32) -> i32;
+    }
+
+    /// Scopes Windows 1 ms multimedia timer resolution and elevated capture thread
+    /// priority strictly to active streaming sessions (restores defaults on Drop).
+    pub(super) struct WinFramePacingGuard {
+        timer_active: bool,
+        prev_priority: Option<i32>,
+    }
+
+    impl WinFramePacingGuard {
+        pub(super) fn acquire() -> Self {
+            let timer_active = unsafe { timeBeginPeriod(1) == TIMERR_NOERROR };
+            let prev_priority = unsafe {
+                let thread = GetCurrentThread();
+                let current = GetThreadPriority(thread);
+                if current != THREAD_PRIORITY_ERROR_RETURN
+                    && current < THREAD_PRIORITY_ABOVE_NORMAL
+                    && SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL) != 0
+                {
+                    Some(current)
+                } else {
+                    None
+                }
+            };
+            Self {
+                timer_active,
+                prev_priority,
+            }
+        }
+    }
+
+    impl Drop for WinFramePacingGuard {
+        fn drop(&mut self) {
+            if let Some(prev) = self.prev_priority {
+                unsafe {
+                    let _ = SetThreadPriority(GetCurrentThread(), prev);
+                }
+            }
+            if self.timer_active {
+                unsafe {
+                    let _ = timeEndPeriod(1);
+                }
+            }
+        }
+    }
+}
+
 struct Raii {
     display_idx: usize,
     name: String,
     try_vram: bool,
+    #[cfg(windows)]
+    _frame_pacing: win_frame_pacing::WinFramePacingGuard,
 }
 
 impl Raii {
@@ -1046,6 +1114,8 @@ impl Raii {
             display_idx,
             name,
             try_vram: true,
+            #[cfg(windows)]
+            _frame_pacing: win_frame_pacing::WinFramePacingGuard::acquire(),
         }
     }
 }

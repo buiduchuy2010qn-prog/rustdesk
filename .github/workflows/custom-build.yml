@@ -553,10 +553,11 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Tắt màn hình PC/Laptop 1 chạm & Tự tắt màn khi kết nối từ điện thoại:** Thêm nút **👁️ Tắt màn PC** ngay thanh công cụ đáy Android (và chip `Tắt màn PC` trong dãy phím tắt `⌘` + nút 1 chạm trên thanh công cụ PC) — tự động ưu tiên **Mode 2 (Màn hình ảo / Virtual Display)** để **tắt hẳn đèn nền laptop**, tiết kiệm pin và bảo vệ tấm nền, tự bật sáng lại khi ngắt kết nối.
-            - **Công tắc "Tự tắt màn hình PC khi điều khiển":** Bật nhanh bằng cách **nhấn giữ nút 👁️** trên thanh đáy hoặc trong **Cài đặt → Cài đặt hiển thị** trên điện thoại — mỗi lần kết nối vào laptop là màn hình laptop tự tắt ngay.
-            - **Thanh công cụ Android gọn không cần vuốt + Xoay ngang 1 chạm + Giữ cuộn liên tục:** Đưa **🎯 Chuột ảo đầy đủ** + **🖱️/👆** lên đầu, **🔄 Xoay ngang nhanh 1 chạm**, nhấn giữ `Cuộn ↑/↓` trôi liên tục, HUD mini tốc độ mạng (`P2P/Relay • ms • FPS • 4G`).
-            - **Lõi Rust 4G mượt + OTA xác thực SHA-256 tự động:** Tự kết nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, xác thực mã băm SHA-256 trước khi cài đè & tự xóa file tạm sau khi cài.
+            - **Mặc định 60 FPS (P2P) / 45 FPS (Relay) ngay từ lần cài mới (Zero-Config Smoothness):** Mở khóa giới hạn cứng 30 FPS mặc định ngay cả ở chế độ `Cân bằng` (không bắt người dùng tự đổi sang `Tùy chỉnh`), đồng bộ với bộ điều tốc giải mã `fps_control` và vẫn giữ `VideoQoS ABR` tự hạ bitrate/FPS khi sóng 4G yếu để không vỡ hình.
+            - **Windows 1 ms High-Res Frame Pacing + ưu tiên luồng phát hình (RAII):** Tự bật `timeBeginPeriod(1)` và nâng ưu tiên luồng chụp/mã hóa (`THREAD_PRIORITY_ABOVE_NORMAL`) trong lúc đang có kết nối để triệt tiêu giật nhịp 15.6 ms ở 60 FPS; tự trả về mặc định ngay khi ngắt kết nối để không hao pin laptop khi chờ.
+            - **Tăng bộ đệm UDP Socket P2P/KCP (4 MB Windows / 2 MB Android):** Hạn chế rớt gói khung keyframe 60 FPS ở tầng nhân hệ điều hành (vốn mặc định chỉ 64 KB trên Windows).
+            - **Tắt màn hình PC/Laptop 1 chạm & Tự tắt màn khi điều khiển (Mode 2 Virtual Display):** Nút **👁️ Tắt màn PC** ngay thanh đáy Android, nhấn giữ để bật tự động tắt màn hình laptop khi kết nối.
+            - **Thanh công cụ Android gọn không cần vuốt + Chuột ảo đầy đủ + Xoay ngang 1 chạm + OTA xác thực SHA-256 tự động:** Tự nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, tự xác thực SHA-256 và xóa file tạm sau khi cài đè.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn

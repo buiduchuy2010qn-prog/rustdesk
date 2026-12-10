@@ -2937,10 +2937,103 @@ fn punch_tid(packet: &[u8], tag: &[u8; 4]) -> Option<u64> {
 /// shorter than its header. A listener that stopped here would go mute while a peer whose own
 /// probe or answer was lost - the normal state of a hole that is still opening - kept probing an
 /// endpoint that works, until it timed out. So the listener stops on the peer's first real packet.
+/// Raise UDP socket receive/send buffers above OS defaults (e.g. Windows 64 KB)
+/// to avoid kernel burst drops on 60 FPS keyframes during P2P/KCP streaming.
+pub fn tune_udp_socket_buffers(socket: &UdpSocket) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        const SOL_SOCKET: i32 = 0xFFFF;
+        const SO_SNDBUF: i32 = 0x1001;
+        const SO_RCVBUF: i32 = 0x1002;
+        const TARGET_BUF_BYTES: i32 = 4 * 1024 * 1024;
+
+        #[link(name = "ws2_32")]
+        extern "system" {
+            fn setsockopt(
+                s: usize,
+                level: i32,
+                optname: i32,
+                optval: *const core::ffi::c_char,
+                optlen: i32,
+            ) -> i32;
+        }
+
+        let raw = socket.as_raw_socket() as usize;
+        let val = TARGET_BUF_BYTES;
+        unsafe {
+            let _ = setsockopt(
+                raw,
+                SOL_SOCKET,
+                SO_RCVBUF,
+                (&val as *const i32).cast(),
+                core::mem::size_of::<i32>() as i32,
+            );
+            let _ = setsockopt(
+                raw,
+                SOL_SOCKET,
+                SO_SNDBUF,
+                (&val as *const i32).cast(),
+                core::mem::size_of::<i32>() as i32,
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        const SOL_SOCKET: i32 = 1;
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        const SO_SNDBUF: i32 = 7;
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        const SO_RCVBUF: i32 = 8;
+
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
+        const SOL_SOCKET: i32 = 0xFFFF;
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
+        const SO_SNDBUF: i32 = 0x1001;
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
+        const SO_RCVBUF: i32 = 0x1002;
+
+        const TARGET_BUF_BYTES: i32 = 2 * 1024 * 1024;
+
+        extern "C" {
+            fn setsockopt(
+                socket: i32,
+                level: i32,
+                name: i32,
+                value: *const core::ffi::c_void,
+                option_len: u32,
+            ) -> i32;
+        }
+
+        let fd = socket.as_raw_fd();
+        let val = TARGET_BUF_BYTES;
+        unsafe {
+            let _ = setsockopt(
+                fd,
+                SOL_SOCKET,
+                SO_RCVBUF,
+                (&val as *const i32).cast(),
+                core::mem::size_of::<i32>() as u32,
+            );
+            let _ = setsockopt(
+                fd,
+                SOL_SOCKET,
+                SO_SNDBUF,
+                (&val as *const i32).cast(),
+                core::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 pub async fn punch_udp(
     socket: Arc<UdpSocket>,
     listen: bool,
 ) -> ResultType<Option<bytes::BytesMut>> {
+    tune_udp_socket_buffers(&socket);
     let tid = ((hbb_common::time_based_rand() as u64) << 32) | hbb_common::time_based_rand() as u64;
     let probe = punch_packet(&PUNCH_PROBE, tid);
     let mut data = [0u8; 1500];
@@ -3214,6 +3307,13 @@ mod tests {
             elapsed < Duration::from_secs(6),
             "the punch ran for {elapsed:?}; its deadline did not hold"
         );
+    }
+
+    #[tokio::test]
+    async fn test_tune_udp_socket_buffers_does_not_fail() {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        tune_udp_socket_buffers(&sock);
+        assert!(sock.local_addr().is_ok());
     }
 
     #[test]
