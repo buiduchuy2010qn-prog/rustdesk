@@ -92,6 +92,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   bool _showQuickShortcuts = false;
+  bool _forceLandscape = false;
+  bool _showMiniHud = false;
+  Timer? _holdScrollTimer;
   final RxBool _lowLatency4G = false.obs;
   String _value = '';
   Orientation? _currentOrientation;
@@ -213,7 +216,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     inputModel.keyboardInputAllowed = true;
     await gFFI.close();
     _timer?.cancel();
+    _holdScrollTimer?.cancel();
     _iosKeyboardWorkaroundTimer?.cancel();
+    if (_forceLandscape) {
+      await SystemChrome.setPreferredOrientations([]);
+    }
     gFFI.dialogManager.dismissAll();
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
         overlays: SystemUiOverlay.values);
@@ -624,13 +631,160 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
       if (mounted) {
         _lowLatency4G.value = enable;
+        if (enable) {
+          setState(() => _showMiniHud = true);
+        }
       }
       showToast(enable
-          ? '4G Low-Latency: ON (Nhanh, mượt)'
+          ? '4G Low-Latency: ON (Nhanh, mượt + HUD)'
           : '4G Low-Latency: OFF (Cân bằng)');
     } catch (e) {
       debugPrint('Failed to toggle 4G low-latency mode: $e');
     }
+  }
+
+  Future<void> _toggleForceLandscape() async {
+    final next = !_forceLandscape;
+    setState(() => _forceLandscape = next);
+    if (next) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      showToast('Xoay ngang màn hình: BẬT');
+    } else {
+      await SystemChrome.setPreferredOrientations([]);
+      showToast('Xoay màn hình: Tự động');
+    }
+  }
+
+  void _startHoldScroll(int delta) {
+    _holdScrollTimer?.cancel();
+    inputModel.scroll(delta);
+    _holdScrollTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      if (!mounted) {
+        _stopHoldScroll();
+        return;
+      }
+      inputModel.scroll(delta);
+    });
+  }
+
+  void _stopHoldScroll() {
+    _holdScrollTimer?.cancel();
+    _holdScrollTimer = null;
+  }
+
+  Widget _buildMiniNetworkHud() {
+    if (!_showMiniHud) {
+      return const Offstage();
+    }
+    return Positioned(
+      top: 8,
+      left: 8,
+      child: AnimatedBuilder(
+        animation: gFFI.qualityMonitorModel,
+        builder: (ctx, _) {
+          if (gFFI.qualityMonitorModel.show) {
+            return const Offstage();
+          }
+          final data = gFFI.qualityMonitorModel.data;
+          final direct = gFFI.ffiModel.direct;
+          final routeLabel = direct == true
+              ? 'P2P'
+              : (direct == false ? 'Relay' : '...');
+          final routeColor = direct == true
+              ? Colors.lightGreenAccent
+              : (direct == false ? Colors.amberAccent : Colors.white70);
+          final delayMs = int.tryParse(data.delay ?? '');
+          final delayColor = delayMs == null
+              ? Colors.white70
+              : (delayMs < 80
+                  ? Colors.lightGreenAccent
+                  : (delayMs < 180 ? Colors.amberAccent : Colors.redAccent));
+          final delayText =
+              (data.delay != null && data.delay!.isNotEmpty)
+                  ? '${data.delay}ms'
+                  : '--ms';
+          final fpsText = (data.fps != null && data.fps!.isNotEmpty)
+              ? '${data.fps}fps'
+              : '--fps';
+
+          return GestureDetector(
+            onTap: () => setState(() => _showMiniHud = false),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xB80D1117),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white24, width: 0.7),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: routeColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    routeLabel,
+                    style: TextStyle(
+                      color: routeColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Text(' • ',
+                      style: TextStyle(color: Colors.white54, fontSize: 11)),
+                  Text(
+                    delayText,
+                    style: TextStyle(
+                      color: delayColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Text(' • ',
+                      style: TextStyle(color: Colors.white54, fontSize: 11)),
+                  Text(
+                    fpsText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (_lowLatency4G.value) ...[
+                    const SizedBox(width: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.withOpacity(0.8),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        '4G',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _toggleTouchMouseQuick() {
@@ -664,11 +818,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       return const Offstage();
     }
     final isMac = gFFI.ffiModel.pi.platform == kPeerPlatformMacOS;
-    Widget chip(String label, VoidCallback onTap, {IconData? icon}) {
+    Widget chip(String label, VoidCallback onTap,
+        {IconData? icon, bool active = false}) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3),
         child: Material(
-          color: const Color(0xCC1E2430),
+          color: active ? Colors.teal.shade700 : const Color(0xCC1E2430),
           borderRadius: BorderRadius.circular(8),
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
@@ -685,6 +840,32 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget holdScrollChip(String label, int delta) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: GestureDetector(
+          onTapDown: (_) => _startHoldScroll(delta),
+          onTapUp: (_) => _stopHoldScroll(),
+          onTapCancel: _stopHoldScroll,
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xCC1E2430),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
@@ -715,8 +896,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               chip('Alt+Tab', _sendAltTab),
               chip(isMac ? 'Cmd' : 'Win', () => inputModel.inputKey('Meta')),
               chip('R-Click', () => inputModel.tap(MouseButtons.right)),
-              chip('Cuộn ↑', () => inputModel.scroll(1)),
-              chip('Cuộn ↓', () => inputModel.scroll(-1)),
+              holdScrollChip('Cuộn ↑', 1),
+              holdScrollChip('Cuộn ↓', -1),
+              chip('HUD', () => setState(() => _showMiniHud = !_showMiniHud),
+                  active: _showMiniHud),
               chip('Del', () => inputModel.inputKey('VK_DELETE')),
               chip('Enter', () => inputModel.inputKey('VK_RETURN')),
               chip('', () => inputModel.inputKey('VK_LEFT'),
@@ -736,8 +919,31 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _compactBarBtn({
+    required Widget icon,
+    required VoidCallback? onPressed,
+    Color color = Colors.white,
+    String? tooltip,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      color: color,
+      iconSize: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
+      visualDensity: VisualDensity.compact,
+      icon: icon,
+      onPressed: onPressed,
+    );
+  }
+
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
+    final showInputTools =
+        !(isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard);
+    final showKbSettings = bind.mainGetBuildinOption(
+            key: kOptionHideToolbarKeyboardSettings) !=
+        'Y';
     return BottomAppBar(
       elevation: 10,
       color: MyTheme.accent,
@@ -750,99 +956,57 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               scrollDirection: Axis.horizontal,
               child: Row(
                   children: <Widget>[
-                        IconButton(
-                          color: Colors.white,
-                          icon: Icon(Icons.clear),
+                        _compactBarBtn(
+                          tooltip: translate('Close'),
+                          icon: const Icon(Icons.clear),
                           onPressed: () {
                             clientClose(sessionId, gFFI);
                           },
                         ),
-                        if (bind.mainGetBuildinOption(
-                                key: kOptionHideToolbarDisplaySettings) !=
-                            'Y')
-                          IconButton(
-                            color: Colors.white,
-                            icon: Icon(Icons.tv),
-                            onPressed: () {
-                              setState(() => _showEdit = false);
-                              showOptions(
-                                  context, widget.id, gFFI.dialogManager);
-                            },
-                          ),
-                        Obx(() => IconButton(
-                              tooltip: _lowLatency4G.value
-                                  ? '4G Low-Latency: ON'
-                                  : '4G Low-Latency: OFF',
-                              color: _lowLatency4G.value
-                                  ? Colors.lightGreenAccent
-                                  : Colors.white,
-                              icon: Icon(Icons.speed_rounded),
-                              onPressed: _toggleLowLatency4G,
-                            )),
                       ] +
-                      (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard
+                      (!showInputTools
                           ? []
                           : gFFI.ffiModel.isPeerAndroid
                               ? [
-                                  IconButton(
-                                    color: Colors.white,
+                                  _compactBarBtn(
+                                    tooltip: 'Back',
                                     icon: const Icon(Icons.arrow_back_rounded),
                                     onPressed: () =>
                                         gFFI.inputModel.onMobileBack(),
                                   ),
-                                  IconButton(
-                                    color: Colors.white,
+                                  _compactBarBtn(
+                                    tooltip: 'Home',
                                     icon: const Icon(Icons.home_rounded),
                                     onPressed: () =>
                                         gFFI.inputModel.onMobileHome(),
                                   ),
-                                  IconButton(
-                                    color: Colors.white,
+                                  _compactBarBtn(
+                                    tooltip: 'Apps',
                                     icon: const Icon(Icons.apps_rounded),
                                     onPressed: () =>
                                         gFFI.inputModel.onMobileApps(),
                                   ),
-                                  IconButton(
-                                      color: Colors.white,
-                                      icon: Icon(Icons.keyboard),
-                                      onPressed: openKeyboard),
-                                  IconButton(
-                                    color: Colors.white,
+                                  _compactBarBtn(
+                                    tooltip: translate('Keyboard'),
+                                    icon: const Icon(Icons.keyboard),
+                                    onPressed: openKeyboard,
+                                  ),
+                                  _compactBarBtn(
+                                    tooltip: 'Mobile Actions',
                                     icon: const Icon(Icons.build),
                                     onPressed: () => gFFI.dialogManager
                                         .toggleMobileActionsOverlay(ffi: gFFI),
-                                  )
+                                  ),
                                 ]
                               : [
-                                  IconButton(
-                                      color: Colors.white,
-                                      icon: Icon(Icons.keyboard),
-                                      onPressed: openKeyboard),
-                                  IconButton(
-                                    tooltip: 'Quick PC Shortcuts',
-                                    color: _showQuickShortcuts
-                                        ? Colors.amberAccent
-                                        : Colors.white,
-                                    icon: const Icon(
-                                        Icons.keyboard_command_key_rounded),
-                                    onPressed: () => setState(() {
-                                      _showQuickShortcuts = !_showQuickShortcuts;
-                                      if (_showQuickShortcuts) {
-                                        _showGestureHelp = false;
-                                      }
-                                    }),
-                                  ),
-                                  if (bind.mainGetBuildinOption(
-                                          key:
-                                              kOptionHideToolbarKeyboardSettings) !=
-                                      'Y') ...[
+                                  if (showKbSettings) ...[
                                     AnimatedBuilder(
                                       animation:
                                           gFFI.ffiModel.virtualMouseMode,
                                       builder: (ctx, _) {
                                         final active = gFFI.ffiModel
                                             .virtualMouseMode.showVirtualMouse;
-                                        return IconButton(
+                                        return _compactBarBtn(
                                           tooltip: active
                                               ? 'Chuột ảo đầy đủ (lăn lên/xuống): BẬT'
                                               : 'Bật chuột ảo đầy đủ (trái/phải/lăn lên xuống)',
@@ -872,7 +1036,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                     ),
                                     GestureDetector(
                                       onLongPress: _toggleTouchMouseQuick,
-                                      child: IconButton(
+                                      child: _compactBarBtn(
                                         tooltip:
                                             'Chạm: Bảng chế độ Chuột/Chạm & Chuột ảo | Giữ: Đổi nhanh',
                                         color: _showGestureHelp
@@ -890,22 +1054,84 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       ),
                                     ),
                                   ],
+                                  _compactBarBtn(
+                                    tooltip: translate('Keyboard'),
+                                    icon: const Icon(Icons.keyboard),
+                                    onPressed: openKeyboard,
+                                  ),
+                                  _compactBarBtn(
+                                    tooltip: 'Quick PC Shortcuts & Cuộn liên tục',
+                                    color: _showQuickShortcuts
+                                        ? Colors.amberAccent
+                                        : Colors.white,
+                                    icon: const Icon(
+                                        Icons.keyboard_command_key_rounded),
+                                    onPressed: () => setState(() {
+                                      _showQuickShortcuts = !_showQuickShortcuts;
+                                      if (_showQuickShortcuts) {
+                                        _showGestureHelp = false;
+                                      }
+                                    }),
+                                  ),
                                 ]) +
+                      [
+                        Obx(() => GestureDetector(
+                              onLongPress: () {
+                                setState(() => _showMiniHud = !_showMiniHud);
+                                showToast(_showMiniHud
+                                    ? 'HUD tốc độ mạng (Ping/FPS): BẬT'
+                                    : 'HUD tốc độ mạng: TẮT');
+                              },
+                              child: _compactBarBtn(
+                                tooltip: _lowLatency4G.value
+                                    ? '4G Low-Latency: ON (Giữ: bật/tắt HUD)'
+                                    : '4G Low-Latency: OFF (Giữ: bật/tắt HUD)',
+                                color: _lowLatency4G.value
+                                    ? Colors.lightGreenAccent
+                                    : Colors.white,
+                                icon: const Icon(Icons.speed_rounded),
+                                onPressed: _toggleLowLatency4G,
+                              ),
+                            )),
+                        if (isAndroid || isIOS)
+                          _compactBarBtn(
+                            tooltip: _forceLandscape
+                                ? 'Xoay ngang: BẬT (Chạm về tự động)'
+                                : 'Xoay ngang nhanh 1 chạm',
+                            color: _forceLandscape
+                                ? Colors.cyanAccent
+                                : Colors.white,
+                            icon: const Icon(Icons.screen_rotation_rounded),
+                            onPressed: _toggleForceLandscape,
+                          ),
+                        if (bind.mainGetBuildinOption(
+                                key: kOptionHideToolbarDisplaySettings) !=
+                            'Y')
+                          _compactBarBtn(
+                            tooltip: translate('Display'),
+                            icon: const Icon(Icons.tv),
+                            onPressed: () {
+                              setState(() => _showEdit = false);
+                              showOptions(
+                                  context, widget.id, gFFI.dialogManager);
+                            },
+                          ),
+                      ] +
                       (isWeb
                           ? []
                           : <Widget>[
                               futureBuilder(
                                   future: gFFI.invokeMethod(
                                       "get_value", "KEY_IS_SUPPORT_VOICE_CALL"),
-                                  hasData: (isSupportVoiceCall) => IconButton(
-                                        color: Colors.white,
+                                  hasData: (isSupportVoiceCall) =>
+                                      _compactBarBtn(
                                         icon: isAndroid && isSupportVoiceCall
                                             ? SvgPicture.asset(
                                                 'assets/chat.svg',
                                                 colorFilter: ColorFilter.mode(
                                                     Colors.white,
                                                     BlendMode.srcIn))
-                                            : Icon(Icons.message),
+                                            : const Icon(Icons.message),
                                         onPressed: () =>
                                             isAndroid && isSupportVoiceCall
                                                 ? showChatOptions(widget.id)
@@ -913,9 +1139,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       ))
                             ]) +
                       [
-                        IconButton(
-                          color: Colors.white,
-                          icon: Icon(Icons.more_vert),
+                        _compactBarBtn(
+                          tooltip: translate('Actions'),
+                          icon: const Icon(Icons.more_vert),
                           onPressed: () {
                             setState(() => _showEdit = false);
                             showActions(widget.id);
@@ -924,9 +1150,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       ]),
             ),
           ),
-          Obx(() => IconButton(
-                color: Colors.white,
-                icon: Icon(Icons.expand_more),
+          Obx(() => _compactBarBtn(
+                icon: const Icon(Icons.expand_more),
                 onPressed: gFFI.ffiModel.waitForFirstImage.isTrue
                     ? null
                     : () {
@@ -957,6 +1182,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   (_showEdit || chatKeyboardRequested),
               showGestureHelp: _showGestureHelp);
         }),
+        _buildMiniNetworkHud(),
         _buildQuickShortcutBar(),
         if (showCursorPaint) CursorPaint(widget.id),
         if (gFFI.ffiModel.touchMode)

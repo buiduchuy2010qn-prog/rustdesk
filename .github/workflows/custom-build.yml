@@ -444,6 +444,16 @@ jobs:
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
 
+      - name: Cache Gradle dependencies & wrapper (avoid Maven 429)
+        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('flutter/android/**/*.gradle*', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-android-
+
       - name: Build Android ARM64 APK
         shell: bash
         env:
@@ -457,7 +467,16 @@ jobs:
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
           VER="${{ needs.resolve-meta.outputs.app_version }}"
           pushd flutter
-          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name="${VER}" --build-number="${{ needs.resolve-meta.outputs.android_build_number }}"
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --split-per-abi --build-name="${VER}" --build-number="${{ needs.resolve-meta.outputs.android_build_number }}"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "::warning::Gradle build failed on attempt ${attempt}, retrying in 20s..."
+            sleep 20
+          done
           popd
           mkdir -p ./signed-apk
           mv ./flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "./signed-apk/rustdesk-${VER}-aarch64.apk"
@@ -531,11 +550,11 @@ jobs:
           body: |
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
-            ### Điểm nổi bật & sửa lỗi trong bản build này
-            - **Sửa phím tắt & Chuột ảo đầy đủ trên Android:** Sửa phím `Win`/`Cmd` (ánh xạ chuẩn `Meta`), đồng bộ tức thì trạng thái bảng Chuột/Chạm & tự thoát *Relative mouse mode* khi chuyển sang Chế độ chạm, chống đè thanh phím tắt nhanh với bàn phím ảo/bảng cử chỉ.
-            - **Sửa OTA cài đè Windows & Android ổn định:** Sửa script Windows hỗ trợ đường dẫn tiếng Việt (`chcp 65001`), chờ PID an toàn trong tiến trình nền, cập nhật đúng bản Portable tự giải nén + tự xóa tệp tạm; Android kiểm tra quyền cài đặt *trước khi tải* tránh tốn 4G, chặn crash khi bấm Hủy, chống race xóa nhầm tệp đang tải và quét tới 30 bản phát hành gần nhất.
-            - **Gia cố dịch vụ nền Android & thanh công cụ PC:** Đồng bộ hóa `WakeLock` chống crash `WakeLock under-locked`, chống treo hàng đợi cuộn chuột (`InputService`) & hỗ trợ phím nhấn đơn (`press = true`), ẩn nháy sai nút trước khi nhận diện OS máy đích và đồng bộ chuẩn nút **4G Low-Latency** trên PC.
-            - **Lõi Rust tối ưu độ trễ & 4G:** Cửa sổ Relay fallback nhanh (`1.2s`), retry đục lỗ 4G (`1.8s / 3.0s / 4.5s`), giới hạn timeout P2P thông minh.
+            ### Điểm nổi bật & nâng cấp trong bản build này
+            - **Thanh công cụ Android gọn không cần vuốt + Xoay ngang 1 chạm + Giữ cuộn liên tục:** Thu gọn kích thước nút thanh đáy và đưa nút **🎯 Chuột ảo đầy đủ** + **🖱️/👆 Chuột/Chạm** lên ngay đầu để thấy trọn trên màn hình dọc; thêm nút **🔄 Xoay ngang nhanh 1 chạm** (tự khôi phục khi thoát phiên) và hỗ trợ **nhấn giữ `Cuộn ↑` / `Cuộn ↓`** để cuộn trang liên tục.
+            - **HUD tốc độ mạng Live (P2P/Relay • ms • FPS) + Kết nối lại nhanh 4G ↔ Wi-Fi:** Tự bật thanh HUD mini trong suốt góc trên khi bật **⏱️ 4G Low-Latency** (nhấn giữ nút `⏱️` hoặc bấm chip `HUD` để bật/tắt; có thêm nút HUD 1 chạm trên thanh công cụ PC); tối ưu `rendezvous_mediator.rs` tự kết nối lại chỉ trong **2s** (thay vì đợi 18s) khi chuyển sóng 4G ↔ Wi-Fi trên Android/Windows.
+            - **Bảo mật OTA xác thực mã băm SHA-256 tự động:** Tự đối chiếu mã SHA-256 từ GitHub digest / `SHA256SUMS.txt` bằng native Kotlin `MessageDigest` (Android) & `certutil` (Windows) trước khi cho phép cài đè — tự xóa ngay nếu file tải lỗi trên 4G.
+            - **Đồng bộ 2 bản vá gốc từ `rustdesk/rustdesk` & CI tăng tốc:** Gộp bản vá Windows format-string (`#17527`) và named mapping portable service (`#17516`), thêm cache Gradle + tự thử lại trong GitHub Actions chống lỗi Maven 429.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn

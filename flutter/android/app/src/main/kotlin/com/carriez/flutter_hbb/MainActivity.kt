@@ -45,6 +45,7 @@ import kotlin.concurrent.thread
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 
 class MainActivity : FlutterActivity() {
@@ -714,6 +715,19 @@ class MainActivity : FlutterActivity() {
                     cleanupOtaApks()
                     result.success(true)
                 }
+                "ota_sha256_file" -> {
+                    val filePath = call.arguments as? String
+                    if (filePath.isNullOrBlank()) {
+                        result.error("invalid_arg", "File path is empty", null)
+                    } else {
+                        thread {
+                            val hash = computeOtaFileSha256(filePath)
+                            runOnUiThread {
+                                result.success(hash)
+                            }
+                        }
+                    }
+                }
                 "ota_install_apk" -> {
                     val apkPath = call.arguments as? String
                     if (apkPath.isNullOrBlank()) {
@@ -761,6 +775,28 @@ class MainActivity : FlutterActivity() {
             Log.w(logTag, "OTA cleanup failed: ${e.message}")
         }
         return deleted
+    }
+
+    private fun computeOtaFileSha256(filePath: String): String {
+        return try {
+            val otaRoot = getOtaCacheDir().canonicalFile
+            val target = File(filePath).canonicalFile
+            if (!target.isFile || !target.path.startsWith(otaRoot.path + File.separator)) {
+                return ""
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(target).use { input ->
+                val buf = ByteArray(65536)
+                var read: Int
+                while (input.read(buf).also { read = it } != -1) {
+                    digest.update(buf, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (e: Exception) {
+            Log.e(logTag, "Failed to compute OTA SHA-256: ${e.message}", e)
+            ""
+        }
     }
 
     private fun installOtaApk(apkPath: String): String {

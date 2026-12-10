@@ -824,6 +824,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       direction: isHorizontal ? Axis.horizontal : Axis.vertical,
     ));
     toolbarItems.add(_LowLatency4GButton(id: widget.id, ffi: widget.ffi));
+    toolbarItems.add(_NetworkHudButton(ffi: widget.ffi));
 
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
@@ -1177,6 +1178,41 @@ class _LowLatency4GButtonState extends State<_LowLatency4GButton> {
         ),
       );
     });
+  }
+}
+
+class _NetworkHudButton extends StatelessWidget {
+  final FFI ffi;
+  const _NetworkHudButton({Key? key, required this.ffi}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: ffi.qualityMonitorModel,
+      builder: (ctx, _) {
+        final active = ffi.qualityMonitorModel.show;
+        return _IconMenuButton(
+          tooltip: active
+              ? 'Network HUD (Ping/FPS): ON'
+              : 'Network HUD (Ping/FPS): OFF',
+          color: active ? _ToolbarTheme.blueColor : _ToolbarTheme.inactiveColor,
+          hoverColor: active
+              ? _ToolbarTheme.hoverBlueColor
+              : _ToolbarTheme.hoverInactiveColor,
+          onPressed: () async {
+            await bind.sessionToggleOption(
+              sessionId: ffi.sessionId,
+              value: 'show-quality-monitor',
+            );
+            await ffi.qualityMonitorModel.checkShowQualityMonitor(ffi.sessionId);
+          },
+          icon: const Center(
+            child: Icon(Icons.network_check_rounded,
+                size: 18, color: Colors.white),
+          ),
+        );
+      },
+    );
   }
 }
 

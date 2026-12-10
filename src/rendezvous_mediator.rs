@@ -39,7 +39,28 @@ use crate::{
 
 type Message = RendezvousMessage;
 
-const FAST_RETRY_TIMEOUT: u64 = 3_000;
+const FAST_RETRY_TIMEOUT: u64 = 2_000;
+
+/// Detects transient Windows/Android/Linux network handover errors (e.g. Wi-Fi <-> 4G
+/// switch, carrier NAT reset, brief DNS loss) so Rendezvous reconnects within 2s instead
+/// of waiting the full 18s CONNECT_TIMEOUT.
+fn is_transient_network_error(err: &str) -> bool {
+    let lower = err.to_lowercase();
+    lower.contains("10054")
+        || lower.contains("11001")
+        || lower.contains("10051")
+        || lower.contains("10065")
+        || lower.contains("os error 101")
+        || lower.contains("os error 103")
+        || lower.contains("os error 104")
+        || lower.contains("os error 113")
+        || lower.contains("network is unreachable")
+        || lower.contains("connection reset")
+        || lower.contains("connection abort")
+        || lower.contains("no route to host")
+        || lower.contains("lookup address")
+        || lower.contains("rendezvous connection is timeout")
+}
 
 fn connection_meta(
     control_permissions: Option<ControlPermissions>,
@@ -366,11 +387,9 @@ impl RendezvousMediator {
                                 *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
                             }
                             let err = format!("rendezvous mediator error: {err}");
-                            // When user reboot, there might be below error, waiting too long
-                            // (CONNECT_TIMEOUT 18s) will make user think there is bug
-                            if err.contains("10054") || err.contains("11001") {
-                                // No such host is known. (os error 11001)
-                                // An existing connection was forcibly closed by the remote host. (os error 10054): also happens for UDP
+                            // Fast-retry transient network handover errors (Windows/Android 4G <-> Wi-Fi)
+                            // instead of stalling for full CONNECT_TIMEOUT (18s).
+                            if is_transient_network_error(&err) {
                                 *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
                             }
                             log::error!("{err}");
@@ -1966,6 +1985,31 @@ mod tests {
         assert!(!super::is_reported_relay(
             "refreshed-relay.example",
             past_again
+        ));
+    }
+
+    #[test]
+    fn transient_network_errors_trigger_fast_retry() {
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: Network is unreachable (os error 101)"
+        ));
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: Software caused connection abort (os error 103)"
+        ));
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: Connection reset by peer (os error 104)"
+        ));
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: failed to lookup address information"
+        ));
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: Rendezvous connection is timeout"
+        ));
+        assert!(super::is_transient_network_error(
+            "rendezvous mediator error: os error 10054"
+        ));
+        assert!(!super::is_transient_network_error(
+            "rendezvous mediator error: invalid key signature"
         ));
     }
 }

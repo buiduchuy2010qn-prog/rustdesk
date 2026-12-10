@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 const String kOtaRepoOwner = 'buiduchuy2010qn-prog';
 const String kOtaRepoName = 'rustdesk';
 // Automatically stamped by .github/workflows/custom-build.yml during CI build.
-const String kCurrentOtaTag = '1.5.7';
+const String kCurrentOtaTag = '1.5.8';
 
 class GithubOtaRelease {
   final String tagName;
@@ -29,6 +29,8 @@ class GithubOtaRelease {
   final String downloadUrl;
   final int assetSize;
   final String htmlUrl;
+  final String? expectedSha256;
+  final String? sha256SumsUrl;
 
   const GithubOtaRelease({
     required this.tagName,
@@ -38,6 +40,8 @@ class GithubOtaRelease {
     required this.downloadUrl,
     required this.assetSize,
     required this.htmlUrl,
+    this.expectedSha256,
+    this.sha256SumsUrl,
   });
 }
 
@@ -178,8 +182,26 @@ class GithubOtaUpdater {
       if (entry['draft'] == true || entry['prerelease'] == true) continue;
       final tagName = (entry['tag_name'] as String? ?? '').trim();
       if (tagName.isEmpty) continue;
-      final picked = _pickPlatformAsset(entry['assets'] as List<dynamic>? ?? []);
+      final rawAssets = entry['assets'] as List<dynamic>? ?? [];
+      final picked = _pickPlatformAsset(rawAssets);
       if (picked == null) continue;
+      String? expectedSha256;
+      final digest = (picked['digest'] as String? ?? '').trim();
+      if (digest.toLowerCase().startsWith('sha256:')) {
+        final hex = digest.substring(7).trim().toLowerCase();
+        if (RegExp(r'^[a-f0-9]{64}$').hasMatch(hex)) {
+          expectedSha256 = hex;
+        }
+      }
+      String? sha256SumsUrl;
+      for (final a in rawAssets.whereType<Map<String, dynamic>>()) {
+        if ((a['name'] as String? ?? '').trim().toLowerCase() ==
+            'sha256sums.txt') {
+          final u = (a['browser_download_url'] as String? ?? '').trim();
+          if (u.isNotEmpty) sha256SumsUrl = u;
+          break;
+        }
+      }
       return GithubOtaRelease(
         tagName: tagName,
         title: (entry['name'] as String? ?? tagName).trim(),
@@ -188,7 +210,71 @@ class GithubOtaUpdater {
         downloadUrl: (picked['browser_download_url'] as String? ?? '').trim(),
         assetSize: (picked['size'] as num? ?? 0).toInt(),
         htmlUrl: (entry['html_url'] as String? ?? '').trim(),
+        expectedSha256: expectedSha256,
+        sha256SumsUrl: sha256SumsUrl,
       );
+    }
+    return null;
+  }
+
+  static Future<String?> _resolveExpectedSha256(
+      GithubOtaRelease release) async {
+    final direct = release.expectedSha256?.trim().toLowerCase();
+    if (direct != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(direct)) {
+      return direct;
+    }
+    final sumsUrl = release.sha256SumsUrl;
+    if (sumsUrl == null || sumsUrl.isEmpty) return null;
+    try {
+      final resp = await http.get(
+        Uri.parse(sumsUrl),
+        headers: {'User-Agent': 'RustDesk-Huy-OTA/$kCurrentOtaTag'},
+      ).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) return null;
+      final targetName = release.assetName.toLowerCase();
+      for (final rawLine in resp.body.split(RegExp(r'\r?\n'))) {
+        final match = RegExp(r'^([a-fA-F0-9]{64})\s+\*?(.+)$')
+            .firstMatch(rawLine.trim());
+        if (match == null) continue;
+        final hash = match.group(1)!.toLowerCase();
+        final fileName = match.group(2)!.trim().toLowerCase();
+        if (fileName == targetName || p.basename(fileName) == targetName) {
+          return hash;
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to fetch SHA256SUMS.txt: $e');
+    }
+    return null;
+  }
+
+  static Future<String?> _computeLocalFileSha256(String filePath) async {
+    try {
+      if (isAndroid) {
+        final hex = await gFFI.invokeMethodWithResult<String>(
+            'ota_sha256_file', filePath);
+        final cleaned = (hex ?? '').trim().toLowerCase();
+        if (RegExp(r'^[a-f0-9]{64}$').hasMatch(cleaned)) {
+          return cleaned;
+        }
+      } else if (isWindows) {
+        final res = await Process.run(
+          'certutil',
+          ['-hashfile', filePath, 'SHA256'],
+          runInShell: false,
+        );
+        if (res.exitCode == 0) {
+          final lines = res.stdout.toString().split(RegExp(r'\r?\n'));
+          for (final line in lines) {
+            final compact = line.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+            if (RegExp(r'^[a-f0-9]{64}$').hasMatch(compact)) {
+              return compact;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Local SHA-256 computation failed: $e');
     }
     return null;
   }
@@ -471,6 +557,21 @@ class GithubOtaUpdater {
           await finalFile.delete();
         }
         await tmpFile.rename(finalPath);
+
+        safeSetDialogState(() {
+          statusText = 'Đang xác thực mã băm SHA-256...';
+        });
+        final expectedHash = await _resolveExpectedSha256(release);
+        if (expectedHash != null) {
+          final actualHash = await _computeLocalFileSha256(finalPath);
+          if (actualHash == null || actualHash != expectedHash) {
+            try {
+              if (await finalFile.exists()) await finalFile.delete();
+            } catch (_) {}
+            throw Exception(
+                'Mã kiểm tra SHA-256 không khớp (tệp tải bị lỗi hoặc bị sửa đổi).');
+          }
+        }
 
         safeSetDialogState(() {
           statusText = 'Đang khởi chạy cài đặt đè...';

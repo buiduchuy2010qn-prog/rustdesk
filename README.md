@@ -16,7 +16,7 @@
 - **Cách 1 — Khuyên dùng (chuẩn Developer, không cần tắt Play Protect):**
   Cắm cáp USB từ điện thoại vào PC (đã bật *Gỡ lỗi USB*) rồi chạy lệnh:
   ```bash
-  adb install -r rustdesk-1.5.7-aarch64-signed.apk
+  adb install -r rustdesk-1.5.8-aarch64-signed.apk
   ```
   *(Cờ `-r` giúp cài đè giữ nguyên cấu hình & dữ liệu cũ.)*
 
