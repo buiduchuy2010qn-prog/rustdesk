@@ -553,10 +553,10 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Bật giải mã phần cứng Android `MediaCodec` (`h264_mediacodec` / `hevc_mediacodec`, ưu tiên `low_latency`) thật sự:** Khắc phục lỗi bản gốc bỏ trống `ram_decode` trên Android khiến điện thoại phải giải mã H.265 bằng CPU không NEON (tụt còn 22–27 FPS). Có tự động chuyển êm về phần mềm nếu gặp ROM không tương thích, tuyệt đối không gây màn đen.
-            - **Mở khóa 60 FPS thật cho cả máy đã cài bản cũ (`kDefaultFps = 60`):** Bỏ qua giá trị `custom-fps = '30'` cũ tự lưu ở các chế độ mặc định (`Cân bằng`/`Tốt nhất`/`Thấp`), tự chạy **60 FPS (P2P) / 45 FPS (Relay)** kết hợp **Windows 1 ms Frame Pacing (RAII)** và **bộ đệm UDP 4 MB / 2 MB**.
-            - **Tắt màn hình PC 1 chạm an toàn tuyệt đối (ưu tiên Mode 1):** Phủ đen tức thì trong 0.2s bằng Windows Magnification API (100% phần mềm, không đổi driver màn hình, không xung đột với `Parsec Virtual Display`, không lo treo 20s hay hỏng máy; vẫn giữ Mode 2 trong menu Màn hình nếu muốn dùng).
-            - **Sửa dứt điểm lỗi cửa sổ đen `findstr` khi cập nhật OTA trên Windows:** Chuyển sang PowerShell chạy ngầm hoàn toàn (`-WindowStyle Hidden` + `Wait-Process`), cài đè mượt, tự xác thực SHA-256 và tự xóa sạch file tạm.
+            - **Khắc phục triệt để tình trạng tốn GPU & giật tụt FPS trên bản `1.5.10`–`1.5.11`:** Đưa nhịp khung hình mặc định về **30 FPS mát máy, nhẹ GPU Intel tích hợp** (vẫn cho phép người dùng tự chỉnh lên 60 FPS trong cài đặt `Tùy chỉnh` nếu dùng máy khỏe/card rời) và gỡ nhánh giải mã FFmpeg `mediacodec` copy-RAM gây nghẽn tụt 4–8 FPS & khởi động lại encoder liên tục trên Android.
+            - **Tắt màn hình PC 1 chạm an toàn tuyệt đối (ưu tiên Mode 1):** Phủ đen tức thì trong 0.2s bằng Windows Magnification API (100% phần mềm, không đụng driver màn hình, không xung đột với `Parsec Virtual Display`, không lo hỏng máy).
+            - **OTA Windows PowerShell chạy ẩn hoàn toàn (`-WindowStyle Hidden` + `Wait-Process`):** Không còn hiện cửa sổ đen hay treo `findstr`, tự xác thực SHA-256 và tự xóa sạch file cài đặt tạm sau khi cài đè.
+            - **Giữ trọn các tối ưu nhẹ, thực chất:** Bộ đệm UDP P2P/KCP (4 MB Windows / 2 MB Android), tự nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, thanh công cụ Android gọn không cần vuốt, chuột ảo đầy đủ có con lăn và xoay ngang 1 chạm.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn

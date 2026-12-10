@@ -3424,11 +3424,11 @@ impl LoginConfigHandler {
             }
         }
         let q = self.image_quality.clone();
-        let allow_more = !crate::using_public_server() || self.direct == Some(true);
         if let Some(q) = self.get_image_quality_enum(&q, ignore_default) {
             msg.image_quality = q.into();
         } else if q == "custom" {
             let config = self.load_config();
+            let allow_more = !crate::using_public_server() || self.direct == Some(true);
             let quality = if config.custom_image_quality.is_empty() {
                 50
             } else {
@@ -3439,17 +3439,16 @@ impl LoginConfigHandler {
                 quality
             };
             msg.custom_image_quality = quality << 8;
+            #[cfg(feature = "flutter")]
+            if let Some(custom_fps) = self.options.get("custom-fps") {
+                let mut custom_fps = custom_fps.parse().unwrap_or(30);
+                if !allow_more && custom_fps > 30 {
+                    custom_fps = 30;
+                }
+                msg.custom_fps = custom_fps;
+                *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
+            }
         }
-        // Apply zero-config smooth FPS defaults (60 FPS P2P / 45 FPS Relay) on fresh and
-        // upgraded installs across preset modes (ignoring legacy auto-saved "30"), while
-        // still honoring explicit custom-fps overrides.
-        let target_fps = resolve_target_fps(
-            self.options.get("custom-fps").map(|s| s.as_str()),
-            allow_more,
-            q == "custom",
-        );
-        msg.custom_fps = target_fps;
-        *self.custom_fps.lock().unwrap() = Some(target_fps as _);
         let view_only = self.get_toggle_option("view-only");
         if view_only {
             msg.disable_keyboard = BoolOption::Yes.into();
@@ -5663,35 +5662,6 @@ async fn udp_nat_connect(
     Ok((res.1, Some(res.0), typ))
 }
 
-pub(crate) const DEFAULT_DIRECT_FPS: i32 = 60;
-pub(crate) const DEFAULT_RELAY_FPS: i32 = 45;
-
-pub(crate) fn resolve_target_fps(
-    configured_fps: Option<&str>,
-    allow_more: bool,
-    is_custom_quality: bool,
-) -> i32 {
-    let default_fps = if allow_more {
-        DEFAULT_DIRECT_FPS
-    } else {
-        DEFAULT_RELAY_FPS
-    };
-    let parsed = configured_fps
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .filter(|&v| (1..=120).contains(&v));
-    // Older RustDesk builds auto-persisted `custom-fps = '30'` into peer TOMLs even when
-    // using preset quality modes (balanced/best/low). Upgrade legacy 30 -> 60/45 in presets.
-    let mut fps = match parsed {
-        Some(30) if !is_custom_quality => default_fps,
-        Some(v) => v,
-        None => default_fps,
-    };
-    if !allow_more && fps > DEFAULT_RELAY_FPS {
-        fps = DEFAULT_RELAY_FPS;
-    }
-    fps
-}
-
 #[cfg(test)]
 mod webrtc_race_tests {
     use super::race_transports_prefer_webrtc;
@@ -6064,31 +6034,5 @@ mod kx_tests {
         let (seen, decrypted) = handshake(KX_VERSION_LATEST, Some(0)).await;
         assert_eq!(seen.picked, 1);
         assert!(!seen.decrypted && !decrypted);
-    }
-
-    #[test]
-    fn test_resolve_target_fps_zero_config_and_overrides() {
-        assert_eq!(resolve_target_fps(None, true, false), DEFAULT_DIRECT_FPS);
-        assert_eq!(resolve_target_fps(None, false, false), DEFAULT_RELAY_FPS);
-        assert_eq!(
-            resolve_target_fps(Some("30"), true, false),
-            DEFAULT_DIRECT_FPS
-        );
-        assert_eq!(
-            resolve_target_fps(Some("30"), false, false),
-            DEFAULT_RELAY_FPS
-        );
-        assert_eq!(resolve_target_fps(Some("30"), true, true), 30);
-        assert_eq!(resolve_target_fps(Some("24"), true, false), 24);
-        assert_eq!(resolve_target_fps(Some("24"), false, false), 24);
-        assert_eq!(resolve_target_fps(Some("90"), true, true), 90);
-        assert_eq!(
-            resolve_target_fps(Some("90"), false, true),
-            DEFAULT_RELAY_FPS
-        );
-        assert_eq!(
-            resolve_target_fps(Some("invalid"), true, false),
-            DEFAULT_DIRECT_FPS
-        );
     }
 }

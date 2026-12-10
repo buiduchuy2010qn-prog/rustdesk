@@ -307,17 +307,9 @@ impl HwRamEncoder {
     }
 }
 
-#[cfg(target_os = "android")]
-static ANDROID_MEDIACODEC_DECODE_DISABLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 pub struct HwRamDecoder {
     decoder: Decoder,
     pub info: CodecInfo,
-    #[cfg(target_os = "android")]
-    mc_consecutive_fails: u32,
-    #[cfg(target_os = "android")]
-    mc_decoded_any: bool,
 }
 
 impl HwRamDecoder {
@@ -356,16 +348,6 @@ impl HwRamDecoder {
         info
     }
 
-    #[cfg(target_os = "android")]
-    fn soft_info_for(format: CodecFormat) -> Option<CodecInfo> {
-        let soft = CodecInfo::soft();
-        match format {
-            CodecFormat::H264 => soft.h264,
-            CodecFormat::H265 => soft.h265,
-            _ => None,
-        }
-    }
-
     pub fn new(format: CodecFormat) -> ResultType<Self> {
         let info = HwRamDecoder::try_get(format);
         log::info!("try create {info:?} ram decoder");
@@ -378,103 +360,13 @@ impl HwRamDecoder {
             thread_count: codec_thread_num(16) as _,
         };
         match Decoder::new(ctx) {
-            Ok(decoder) => Ok(HwRamDecoder {
-                decoder,
-                info,
-                #[cfg(target_os = "android")]
-                mc_consecutive_fails: 0,
-                #[cfg(target_os = "android")]
-                mc_decoded_any: false,
-            }),
+            Ok(decoder) => Ok(HwRamDecoder { decoder, info }),
             Err(_) => {
-                #[cfg(target_os = "android")]
-                if info.name.contains("mediacodec") {
-                    log::warn!(
-                        "Android MediaCodec decoder {} init failed, falling back to software decoder",
-                        info.name
-                    );
-                    ANDROID_MEDIACODEC_DECODE_DISABLED
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(soft_info) = Self::soft_info_for(format) {
-                        let soft_ctx = DecodeContext {
-                            name: soft_info.name.clone(),
-                            device_type: soft_info.hwdevice.clone(),
-                            thread_count: codec_thread_num(16) as _,
-                        };
-                        if let Ok(decoder) = Decoder::new(soft_ctx) {
-                            return Ok(HwRamDecoder {
-                                decoder,
-                                info: soft_info,
-                                mc_consecutive_fails: 0,
-                                mc_decoded_any: false,
-                            });
-                        }
-                    }
-                }
                 HwCodecConfig::clear(false, false);
                 Err(anyhow!(format!("Failed to create decoder")))
             }
         }
     }
-
-    #[cfg(target_os = "android")]
-    pub fn is_android_mediacodec(&self) -> bool {
-        self.info.name.contains("mediacodec")
-    }
-
-    #[cfg(target_os = "android")]
-    pub fn codec_format(&self) -> CodecFormat {
-        match self.info.format {
-            DataFormat::H264 => CodecFormat::H264,
-            DataFormat::H265 => CodecFormat::H265,
-            _ => CodecFormat::Unknown,
-        }
-    }
-
-    #[cfg(target_os = "android")]
-    pub fn on_decode_ok(&mut self) {
-        self.mc_consecutive_fails = 0;
-        self.mc_decoded_any = true;
-    }
-
-    /// Handles MediaCodec startup priming (EAGAIN on first 1-3 frames) and hot-swaps
-    /// in-place to software decoding if MediaCodec stalls on an incompatible Android ROM.
-    /// Returns true when the error was absorbed (priming or fallback completed).
-    #[cfg(target_os = "android")]
-    pub fn on_decode_err_or_fallback(&mut self) -> bool {
-        if !self.is_android_mediacodec() {
-            return false;
-        }
-        self.mc_consecutive_fails = self.mc_consecutive_fails.saturating_add(1);
-        if !self.mc_decoded_any && self.mc_consecutive_fails < 4 {
-            return true;
-        }
-        if self.mc_consecutive_fails >= 4 {
-            let format = self.codec_format();
-            log::warn!(
-                "Android MediaCodec decoder {} stalled ({} consecutive errors), hot-swapping to software",
-                self.info.name,
-                self.mc_consecutive_fails
-            );
-            ANDROID_MEDIACODEC_DECODE_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-            if let Some(soft_info) = Self::soft_info_for(format) {
-                let soft_ctx = DecodeContext {
-                    name: soft_info.name.clone(),
-                    device_type: soft_info.hwdevice.clone(),
-                    thread_count: codec_thread_num(16) as _,
-                };
-                if let Ok(decoder) = Decoder::new(soft_ctx) {
-                    self.decoder = decoder;
-                    self.info = soft_info;
-                    self.mc_consecutive_fails = 0;
-                    self.mc_decoded_any = false;
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     pub fn decode<'a>(&'a mut self, data: &[u8]) -> ResultType<Vec<HwRamDecoderImage<'a>>> {
         match self.decoder.decode(data) {
             Ok(v) => Ok(v.iter().map(|f| HwRamDecoderImage { frame: f }).collect()),
@@ -664,9 +556,6 @@ impl HwCodecConfig {
                 },
             ];
             let mut e = vec![];
-            let mut d = vec![];
-            let allow_mc_decode =
-                !ANDROID_MEDIACODEC_DECODE_DISABLED.load(std::sync::atomic::Ordering::Relaxed);
             if let Some(info) = info {
                 ts.iter().for_each(|t| {
                     let codecs: Vec<_> = info
@@ -705,45 +594,11 @@ impl HwCodecConfig {
                             priority: 0,
                         });
                     }
-
-                    // Populate Android hardware MediaCodec decoders (prioritizing API 30+ low_latency)
-                    // instead of falling back to --disable-asm CPU software decoding.
-                    if allow_mc_decode {
-                        let dec_codecs: Vec<_> = info
-                            .codecs
-                            .iter()
-                            .filter(|c| {
-                                !c.is_encoder
-                                    && c.mime_type.as_str() == get_mime_type(t.data_format)
-                                    && c.hw == Some(true)
-                            })
-                            .collect();
-                        let best_dec = dec_codecs
-                            .iter()
-                            .max_by_key(|c| {
-                                (
-                                    c.low_latency == Some(true),
-                                    c.name.to_ascii_lowercase().contains("low_latency"),
-                                    (c.max_width as u64) * (c.max_height as u64),
-                                )
-                            })
-                            .map(|c| c.name.clone());
-                        if let Some(best_dec) = best_dec {
-                            d.push(CodecInfo {
-                                name: format!("{}_mediacodec", t.name_prefix),
-                                mc_name: Some(best_dec),
-                                format: t.data_format,
-                                hwdevice: hwcodec::ffmpeg::AVHWDeviceType::AV_HWDEVICE_TYPE_NONE,
-                                priority: 0,
-                            });
-                        }
-                    }
                 });
             }
-            log::debug!("e: {e:?}, d: {d:?}");
+            log::debug!("e: {e:?}");
             HwCodecConfig {
                 ram_encode: e,
-                ram_decode: d,
                 ..Default::default()
             }
         }
