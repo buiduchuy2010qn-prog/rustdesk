@@ -72,6 +72,7 @@ class GithubOtaUpdater {
                   lower.endsWith('.tmp') ||
                   lower.endsWith('.cmd') ||
                   lower.endsWith('.ps1') ||
+                  lower.endsWith('.vbs') ||
                   lower.endsWith('.bat')) {
                 try {
                   await entity.delete();
@@ -594,7 +595,7 @@ class GithubOtaUpdater {
           }
         } else if (isWindows) {
           closeProgressDialog();
-          await _applyWindowsOverwriteAndSelfClean(finalPath);
+          await _applyWindowsOverwriteAndSelfClean(finalPath, release.tagName);
         }
       } catch (e) {
         debugPrint('OTA download/install failed: $e');
@@ -616,64 +617,149 @@ class GithubOtaUpdater {
     }
   }
 
-  /// Applies overwrite update on Windows silently via hidden PowerShell (`Wait-Process`)
-  /// and deletes both the downloaded EXE and the helper script automatically after completion.
-  /// Avoids cmd.exe + `tasklist | findstr` under `chcp 65001` which can pop up and hang on Windows 11.
+  /// Applies overwrite update on Windows via headless `conhost.exe` + PowerShell,
+  /// elevating the updater with `-Verb RunAs` (UAC), waiting for the async portable
+  /// wrapper to finish replacing the installed binary, auto-cleaning temporary files,
+  /// and relaunching RustDesk cleanly in the user session.
+  ///
+  /// Spawning `powershell.exe` directly with `ProcessStartMode.detached` passes
+  /// `DETACHED_PROCESS` on Windows 10/11, causing console-subsystem PowerShell to
+  /// exit immediately with code 0 without executing the script; wrapping it via
+  /// `conhost.exe --headless` avoids that silent exit while keeping zero console flash.
   static Future<void> _applyWindowsOverwriteAndSelfClean(
-      String downloadedExePath) async {
+      String downloadedExePath, String targetTag) async {
     final otaDir = _windowsOtaDir();
     final scriptPath = p.join(otaDir.path, 'apply_ota_update.ps1');
     final isInstalled = bind.mainIsInstalled();
     final currentPid = pid;
+    final relaunchPath = Platform.resolvedExecutable;
+    final targetVer = targetTag.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final escapedExe = downloadedExePath.replaceAll("'", "''");
-    final installArg = isInstalled ? '--update' : '';
+    final escapedRelaunch = relaunchPath.replaceAll("'", "''");
+    final escapedTargetVer = targetVer.replaceAll("'", "''");
+    final psIsInstalled = isInstalled ? r'$true' : r'$false';
 
     // Write UTF-8 with BOM so Windows PowerShell 5.1 parses Vietnamese user paths reliably.
     final scriptContent = '\uFEFF'
         '\$ErrorActionPreference = "SilentlyContinue"\r\n'
         '\$targetPid = $currentPid\r\n'
         '\$exePath = \'$escapedExe\'\r\n'
-        '\$installArg = \'$installArg\'\r\n'
+        '\$relaunchPath = \'$escapedRelaunch\'\r\n'
+        '\$targetVer = \'$escapedTargetVer\'\r\n'
+        '\$isInstalled = $psIsInstalled\r\n'
         'try { Wait-Process -Id \$targetPid -Timeout 20 -ErrorAction SilentlyContinue } catch {}\r\n'
-        'Start-Sleep -Milliseconds 600\r\n'
+        'Start-Sleep -Milliseconds 500\r\n'
+        '\$shouldRelaunch = \$isInstalled\r\n'
         'try {\r\n'
-        '  if (\$installArg -ne \'\') {\r\n'
-        '    \$proc = Start-Process -FilePath \$exePath -ArgumentList \$installArg -PassThru\r\n'
+        '  if (\$isInstalled) {\r\n'
+        '    \$svcBefore = Get-Service -Name \'RustDesk\' -ErrorAction SilentlyContinue\r\n'
+        '    \$expectSvcRunning = (\$null -ne \$svcBefore -and \$svcBefore.Status -eq \'Running\')\r\n'
+        '    \$proc = Start-Process -FilePath \$exePath -ArgumentList \'--update\' -Verb RunAs -PassThru -ErrorAction Stop\r\n'
+        '    if (\$proc) {\r\n'
+        '      try { Wait-Process -Id \$proc.Id -Timeout 30 -ErrorAction SilentlyContinue } catch {}\r\n'
+        '    }\r\n'
+        '    \$updated = \$false\r\n'
+        '    for (\$w = 0; \$w -lt 60; \$w++) {\r\n'
+        '      if ((Test-Path -LiteralPath \$relaunchPath) -and (\$targetVer -ne \'\')) {\r\n'
+        '        \$ver = (Get-Item -LiteralPath \$relaunchPath -ErrorAction SilentlyContinue).VersionInfo.ProductVersion\r\n'
+        '        if (\$ver -and \$ver.StartsWith(\$targetVer, [System.StringComparison]::OrdinalIgnoreCase)) {\r\n'
+        '          if (-not \$expectSvcRunning) {\r\n'
+        '            \$updated = \$true\r\n'
+        '            break\r\n'
+        '          }\r\n'
+        '          \$svc = Get-Service -Name \'RustDesk\' -ErrorAction SilentlyContinue\r\n'
+        '          if (\$svc -and \$svc.Status -eq \'Running\') {\r\n'
+        '            \$updated = \$true\r\n'
+        '            break\r\n'
+        '          }\r\n'
+        '        }\r\n'
+        '      }\r\n'
+        '      Start-Sleep -Seconds 1\r\n'
+        '    }\r\n'
+        '    if (\$updated) {\r\n'
+        '      Start-Sleep -Seconds 4\r\n'
+        '    } else {\r\n'
+        '      Start-Sleep -Seconds 3\r\n'
+        '    }\r\n'
         '  } else {\r\n'
-        '    \$proc = Start-Process -FilePath \$exePath -PassThru\r\n'
+        '    \$proc = Start-Process -FilePath \$exePath -PassThru -ErrorAction Stop\r\n'
+        '    if (\$proc) {\r\n'
+        '      try { Wait-Process -Id \$proc.Id -Timeout 30 -ErrorAction SilentlyContinue } catch {}\r\n'
+        '    }\r\n'
+        '    Start-Sleep -Seconds 6\r\n'
         '  }\r\n'
-        '  if (\$proc) {\r\n'
-        '    try { Wait-Process -Id \$proc.Id -Timeout 120 -ErrorAction SilentlyContinue } catch {}\r\n'
+        '} catch {\r\n'
+        '  \$shouldRelaunch = \$true\r\n'
+        '} finally {\r\n'
+        '  for (\$i = 0; \$i -lt 6; \$i++) {\r\n'
+        '    if (-not (Test-Path -LiteralPath \$exePath)) { break }\r\n'
+        '    Remove-Item -LiteralPath \$exePath -Force -ErrorAction SilentlyContinue\r\n'
+        '    if (Test-Path -LiteralPath \$exePath) { Start-Sleep -Seconds 2 }\r\n'
         '  }\r\n'
-        '} catch {}\r\n'
-        'Start-Sleep -Seconds 6\r\n'
-        'for (\$i = 0; \$i -lt 5; \$i++) {\r\n'
-        '  if (-not (Test-Path -LiteralPath \$exePath)) { break }\r\n'
-        '  Remove-Item -LiteralPath \$exePath -Force -ErrorAction SilentlyContinue\r\n'
-        '  if (Test-Path -LiteralPath \$exePath) { Start-Sleep -Seconds 3 }\r\n'
-        '}\r\n'
-        'Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue\r\n';
+        '  if (\$isInstalled -and \$env:LOCALAPPDATA) {\r\n'
+        '    \$unpackDir = Join-Path \$env:LOCALAPPDATA \'RustDesk\'\r\n'
+        '    if ((Test-Path -LiteralPath \$unpackDir) -and (-not \$relaunchPath.StartsWith(\$unpackDir, [System.StringComparison]::OrdinalIgnoreCase))) {\r\n'
+        '      Remove-Item -LiteralPath \$unpackDir -Recurse -Force -ErrorAction SilentlyContinue\r\n'
+        '    }\r\n'
+        '  }\r\n'
+        '  if (\$shouldRelaunch -and (Test-Path -LiteralPath \$relaunchPath)) {\r\n'
+        '    try { Start-Process -FilePath \$relaunchPath -ErrorAction SilentlyContinue } catch {}\r\n'
+        '  }\r\n'
+        '  Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue\r\n'
+        '}\r\n';
 
     await File(scriptPath).writeAsString(scriptContent, flush: true);
-    showToast('Đang cài đè bản mới ngầm và sẽ tự xóa file tạm...');
+    showToast(
+        'Đang mở xác nhận UAC để cài đè bản mới (sẽ tự mở lại & xóa file tạm)...');
     try {
       await rustDeskWinManager.closeAllSubWindows();
     } catch (_) {}
-    await Process.start(
+
+    final sysRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+    final conhostCandidate = p.join(sysRoot, 'System32', 'conhost.exe');
+    final psCandidate = p.join(
+      sysRoot,
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
       'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-      ],
-      mode: ProcessStartMode.detached,
-      runInShell: false,
     );
+    final psExe = await File(psCandidate).exists() ? psCandidate : 'powershell.exe';
+    final psArgs = <String>[
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      scriptPath,
+    ];
+
+    if (await File(conhostCandidate).exists()) {
+      await Process.start(
+        conhostCandidate,
+        ['--headless', psExe, ...psArgs],
+        mode: ProcessStartMode.detached,
+        runInShell: false,
+      );
+    } else {
+      final vbsPath = p.join(otaDir.path, 'launch_ota_update.vbs');
+      final vbsPs = psExe.replaceAll('"', '""');
+      final vbsScript = scriptPath.replaceAll('"', '""');
+      final vbsContent =
+          'Set sh = CreateObject("WScript.Shell")\r\n'
+          'sh.Run """$vbsPs"" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""$vbsScript""", 0, False\r\n'
+          'CreateObject("Scripting.FileSystemObject").DeleteFile WScript.ScriptFullName, True\r\n';
+      await File(vbsPath).writeAsString(vbsContent, flush: true);
+      final wscriptCandidate = p.join(sysRoot, 'System32', 'wscript.exe');
+      final wscriptExe =
+          await File(wscriptCandidate).exists() ? wscriptCandidate : 'wscript.exe';
+      await Process.start(
+        wscriptExe,
+        ['//B', '//Nologo', vbsPath],
+        mode: ProcessStartMode.detached,
+        runInShell: false,
+      );
+    }
     await Future.delayed(const Duration(milliseconds: 300));
     exit(0);
   }

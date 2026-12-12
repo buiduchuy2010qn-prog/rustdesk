@@ -553,10 +553,9 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Khắc phục triệt để tình trạng tốn GPU & giật tụt FPS trên bản `1.5.10`–`1.5.11`:** Đưa nhịp khung hình mặc định về **30 FPS mát máy, nhẹ GPU Intel tích hợp** (vẫn cho phép người dùng tự chỉnh lên 60 FPS trong cài đặt `Tùy chỉnh` nếu dùng máy khỏe/card rời) và gỡ nhánh giải mã FFmpeg `mediacodec` copy-RAM gây nghẽn tụt 4–8 FPS & khởi động lại encoder liên tục trên Android.
+            - **Sửa triệt để lỗi bấm "Cập nhật đè ngay" trên Windows OTA bị tắt app mà không cập nhật (`1.5.11`–`1.5.12`):** Khắc phục lỗi `DETACHED_PROCESS` khiến PowerShell thoát ngầm ngay lập tức trên Windows 10/11 bằng cách chạy qua `conhost.exe --headless`, tự bật xác nhận quyền quản trị UAC (`-Verb RunAs`) khi cài đè `--update`, chờ bộ cài thay thế xong bản mới + dịch vụ `RustDesk`, tự mở lại cửa sổ app (kể cả nếu hủy UAC) và tự xóa sạch file cài đặt tạm.
+            - **Giữ nguyên nền `1.5.12` mát máy, nhẹ GPU & ổn định:** Nhịp khung hình mặc định **30 FPS nhẹ GPU Intel tích hợp** (tự chỉnh được lên 60 FPS ở `Tùy chỉnh`), không chạy giải mã `mediacodec` copy-RAM gây giật trên Android, bộ đệm UDP P2P/KCP (4 MB Windows / 2 MB Android), và tự nối lại 2s khi đổi sóng 4G ↔ Wi-Fi.
             - **Tắt màn hình PC 1 chạm an toàn tuyệt đối (ưu tiên Mode 1):** Phủ đen tức thì trong 0.2s bằng Windows Magnification API (100% phần mềm, không đụng driver màn hình, không xung đột với `Parsec Virtual Display`, không lo hỏng máy).
-            - **OTA Windows PowerShell chạy ẩn hoàn toàn (`-WindowStyle Hidden` + `Wait-Process`):** Không còn hiện cửa sổ đen hay treo `findstr`, tự xác thực SHA-256 và tự xóa sạch file cài đặt tạm sau khi cài đè.
-            - **Giữ trọn các tối ưu nhẹ, thực chất:** Bộ đệm UDP P2P/KCP (4 MB Windows / 2 MB Android), tự nối lại trong 2s khi đổi sóng 4G ↔ Wi-Fi, thanh công cụ Android gọn không cần vuốt, chuột ảo đầy đủ có con lăn và xoay ngang 1 chạm.
 
             ---
             ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
