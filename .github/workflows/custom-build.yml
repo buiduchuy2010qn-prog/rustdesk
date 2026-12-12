@@ -148,6 +148,19 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Ensure unzip is available for flutter-action
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            if [[ -x "/c/msys64/usr/bin/unzip.exe" ]]; then
+              echo 'C:\msys64\usr\bin' >> "$GITHUB_PATH"
+            elif [[ -x "/c/Program Files/Git/usr/bin/unzip.exe" ]]; then
+              echo 'C:\Program Files\Git\usr\bin' >> "$GITHUB_PATH"
+            else
+              choco install unzip -y --no-progress
+            fi
+          fi
+
       - name: Install flutter
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
