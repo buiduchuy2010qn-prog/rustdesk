@@ -290,7 +290,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     Provider.of<FfiModel>(context);
-    final outgoingOnly = bind.isOutgoingOnly();
+    final outgoingOnly = isAndroid || bind.isOutgoingOnly();
     final incomingOnly = bind.isIncomingOnly();
     final customClientSection = CustomSettingsSection(
         child: Column(
@@ -784,7 +784,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) {
                   changeSocks5Proxy();
                 }),
-          if (isAndroid && !bind.isOutgoingOnly())
+          if (isAndroid && !outgoingOnly)
             SettingsTile(
                 title: Text(translate('Deploy')),
                 leading: Icon(Icons.cloud_upload),
@@ -1078,10 +1078,10 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) {
                   GithubOtaUpdater.checkForUpdates(context);
                 },
-                title: const Text('Cập nhật OTA (GitHub)'),
+                title: const Text('Kiểm tra cập nhật (GitHub)'),
                 value: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Text('Bản hiện tại: ${GithubOtaUpdater.currentTag} • Tự xóa APK sau khi cài'),
+                  child: Text('Bản hiện tại: ${GithubOtaUpdater.currentTag} • Client-only (tải trên GitHub)'),
                 ),
                 leading: const Icon(Icons.system_update_rounded),
               ),

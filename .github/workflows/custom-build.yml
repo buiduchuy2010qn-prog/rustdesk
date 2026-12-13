@@ -522,6 +522,27 @@ jobs:
           cp "${{ steps.sign-rustdesk.outputs.signedReleaseFile }}" "./dist-android/rustdesk-${VER}-aarch64-signed.apk"
           ls -lh ./dist-android/
 
+      - name: Verify Android Client-Only APK permissions (aapt2 gate)
+        shell: bash
+        run: |
+          AAPT2="/usr/local/lib/android/sdk/build-tools/${ANDROID_SIGN_TOOL_VERSION}/aapt2"
+          APK="./dist-android/rustdesk-${{ needs.resolve-meta.outputs.app_version }}-aarch64-signed.apk"
+          echo "=== Final APK Permissions ==="
+          PERMS=$("$AAPT2" dump permissions "$APK")
+          echo "$PERMS"
+          FORBIDDEN_REGEX='BIND_ACCESSIBILITY_SERVICE|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|FOREGROUND_SERVICE|MEDIA_PROJECTION|RECEIVE_BOOT_COMPLETED|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|RECORD_AUDIO|POST_NOTIFICATIONS|QUERY_ALL_PACKAGES'
+          if echo "$PERMS" | grep -E "$FORBIDDEN_REGEX"; then
+            echo "::error::Forbidden host/sensitive permission found in Client-Only APK!"
+            exit 1
+          fi
+          echo "=== Verify zero Android host services/accessibility/overlay components in merged manifest ==="
+          TREE=$("$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml)
+          if echo "$TREE" | grep -E 'E: service |InputService|MainService|FloatingWindowService|BootReceiver|OtaFileProvider|PermissionRequestTransparentActivity|AccessibilityService|mediaProjection'; then
+            echo "::error::Unexpected host service or accessibility/mediaProjection component found in Client-Only APK!"
+            exit 1
+          fi
+          echo "✓ Client-Only APK permission & component audit PASSED."
+
       - name: Upload Android ARM64 APK artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -566,17 +587,14 @@ jobs:
             ## RustDesk Huy Edition `${{ needs.resolve-meta.outputs.app_version }}`
 
             ### Điểm nổi bật & nâng cấp trong bản build này
-            - **Sửa triệt để lỗi bấm "Cập nhật đè ngay" trên Windows OTA bị tắt app mà không cập nhật (`1.5.11`–`1.5.12`):** Khắc phục lỗi `DETACHED_PROCESS` khiến PowerShell thoát ngầm ngay lập tức trên Windows 10/11 bằng cách chạy qua `conhost.exe --headless`, tự bật xác nhận quyền quản trị UAC (`-Verb RunAs`) khi cài đè `--update`, chờ bộ cài thay thế xong bản mới + dịch vụ `RustDesk`, tự mở lại cửa sổ app (kể cả nếu hủy UAC) và tự xóa sạch file cài đặt tạm.
-            - **Giữ nguyên nền `1.5.12` mát máy, nhẹ GPU & ổn định:** Nhịp khung hình mặc định **30 FPS nhẹ GPU Intel tích hợp** (tự chỉnh được lên 60 FPS ở `Tùy chỉnh`), không chạy giải mã `mediacodec` copy-RAM gây giật trên Android, bộ đệm UDP P2P/KCP (4 MB Windows / 2 MB Android), và tự nối lại 2s khi đổi sóng 4G ↔ Wi-Fi.
-            - **Tắt màn hình PC 1 chạm an toàn tuyệt đối (ưu tiên Mode 1):** Phủ đen tức thì trong 0.2s bằng Windows Magnification API (100% phần mềm, không đụng driver màn hình, không xung đột với `Parsec Virtual Display`, không lo hỏng máy).
+            - **Android Client-Only sạch quyền (chỉ điều khiển PC từ điện thoại):** Gỡ bỏ hoàn toàn nhánh điều khiển ngược điện thoại (`InputService` / `BIND_ACCESSIBILITY_SERVICE`, `MainService` / `MEDIA_PROJECTION`, `FloatingWindowService` / `SYSTEM_ALERT_WINDOW`, `BootReceiver`, `RECORD_AUDIO`, `REQUEST_INSTALL_PACKAGES` và mọi dịch vụ chạy nền) khỏi cả `AndroidManifest.xml` lẫn mã Kotlin biên dịch, giúp tương thích tối đa với Google Play Protect và máy có cài app ngân hàng.
+            - **Kiểm tra cập nhật sạch trên Android + OTA tự động đầy đủ trên Windows:** Bản Android vẫn kiểm tra bản mới trên GitHub và mở trình duyệt tải chính chủ (không cần quyền tự cài APK); bản Windows giữ nguyên cơ chế OTA tự cài đè qua `conhost.exe --headless` + UAC (`-Verb RunAs`) + tự mở lại app & xóa file tạm.
+            - **Giữ trọn tối ưu mượt, mát máy & dễ thao tác:** Nền `1.5.12` nhẹ GPU Intel tích hợp (30 FPS mặc định, chỉnh lên 60 FPS ở `Tùy chỉnh`), bộ đệm UDP P2P/KCP (4 MB Windows / 2 MB Android), tự nối lại 2s khi đổi 4G ↔ Wi-Fi, thanh công cụ Android gọn không cần vuốt, chuột ảo có con lăn, xoay ngang 1 chạm và tắt màn hình PC Mode 1 an toàn.
 
             ---
-            ### Hướng dẫn cài đặt APK Android khi Google Play Protect chặn
-            > **Vì sao bị chặn?** Google Play Protect (*Enhanced Fraud Protection* tại Việt Nam) tự động chặn file `.apk` cài ngoài CH Play có khai báo quyền Trợ năng (`BIND_ACCESSIBILITY_SERVICE`) — đây là quyền có sẵn của bản RustDesk gốc để PC bấm/vuốt điều khiển được điện thoại Android. Chỉ tải APK trực tiếp từ trang Release này và kiểm tra `SHA256SUMS.txt`.
-
-            - **Cách 1 (Khuyên dùng — không cần tắt Play Protect):** Cắm cáp USB vào PC và cài bằng lệnh `adb install -r rustdesk-${{ needs.resolve-meta.outputs.app_version }}-aarch64-signed.apk`.
-            - **Cách 2 (Cài trực tiếp trên điện thoại):** Vào **CH Play → Ảnh đại diện → Play Protect → Cài đặt (⚙️)** → tắt tạm **Quét ứng dụng bằng Play Protect** → cài file `.apk` (hoặc cài đè OTA) → **bật lại ngay** sau khi cài xong.
-            - **Bật quyền Trợ năng (Android 13–16 bị báo *Cài đặt bị hạn chế*):** Vào **Cài đặt máy → Ứng dụng → RustDesk → dấu 3 chấm `⋮` góc trên phải → Cho phép cài đặt bị hạn chế**, rồi quay lại **Trợ năng → Ứng dụng đã cài đặt → bật RustDesk Input**.
+            ### Quyền Android của bản Client-Only (`1.5.14`+)
+            - **Chỉ giữ đúng các quyền tối thiểu để điều khiển PC:** `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK` (và camera chỉ khi quét QR).
+            - **Không còn dịch vụ Trợ năng (`BIND_ACCESSIBILITY_SERVICE`), không có lớp phủ (`SYSTEM_ALERT_WINDOW`), không quay màn hình điện thoại đi, không có dịch vụ nền hay quyền tự cài gói (`REQUEST_INSTALL_PACKAGES`).** Luôn kiểm tra `SHA256SUMS.txt` khi tải từ trang Release này.
 
             ---
             ### Giấy phép & Bản quyền (GNU AGPL-3.0)

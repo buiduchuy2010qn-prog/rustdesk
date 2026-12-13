@@ -15,6 +15,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 
 const String kOtaRepoOwner = 'buiduchuy2010qn-prog';
 const String kOtaRepoName = 'rustdesk';
@@ -252,14 +253,7 @@ class GithubOtaUpdater {
 
   static Future<String?> _computeLocalFileSha256(String filePath) async {
     try {
-      if (isAndroid) {
-        final hex = await gFFI.invokeMethodWithResult<String>(
-            'ota_sha256_file', filePath);
-        final cleaned = (hex ?? '').trim().toLowerCase();
-        if (RegExp(r'^[a-f0-9]{64}$').hasMatch(cleaned)) {
-          return cleaned;
-        }
-      } else if (isWindows) {
+      if (isWindows) {
         final res = await Process.run(
           'certutil',
           ['-hashfile', filePath, 'SHA256'],
@@ -350,7 +344,7 @@ class GithubOtaUpdater {
                 const SizedBox(height: 8),
                 Text(
                   isAndroid
-                      ? 'Cài đè trực tiếp không mất dữ liệu và tự động xóa file APK sau khi cài xong.'
+                      ? 'Bản Android Client-only đã gỡ quyền Trợ năng & tự cài gói để tương thích app ngân hàng. Bấm để mở trang tải APK trên GitHub.'
                       : 'Tự động cài đè lên bản hiện tại và tự xóa file cài đặt tạm sau khi hoàn tất.',
                   style: const TextStyle(fontSize: 12),
                 ),
@@ -377,9 +371,13 @@ class GithubOtaUpdater {
             ElevatedButton(
               onPressed: () {
                 Navigator.of(dialogCtx).pop();
-                _downloadAndInstall(context, release);
+                if (isAndroid) {
+                  unawaited(_openAndroidReleasePage(release));
+                } else {
+                  _downloadAndInstall(context, release);
+                }
               },
-              child: const Text('Cập nhật đè ngay'),
+              child: Text(isAndroid ? 'Mở trang tải GitHub' : 'Cập nhật đè ngay'),
             ),
           ],
         );
@@ -387,46 +385,46 @@ class GithubOtaUpdater {
     );
   }
 
+  static Future<void> _openAndroidReleasePage(GithubOtaRelease release) async {
+    final targetUrl =
+        release.htmlUrl.isNotEmpty ? release.htmlUrl : release.downloadUrl;
+    final uri = Uri.tryParse(targetUrl);
+    if (uri == null) {
+      showToast('Không thể mở liên kết tải bản mới.');
+      return;
+    }
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) {
+        showToast('Không thể mở trình duyệt cho liên kết GitHub.');
+      }
+    } catch (e) {
+      debugPrint('Failed to open Android release page: $e');
+      showToast('Không thể mở trình duyệt tải bản cập nhật.');
+    }
+  }
+
   static Future<void> _downloadAndInstall(
     BuildContext context,
     GithubOtaRelease release,
   ) async {
+    if (!isWindows) {
+      await _openAndroidReleasePage(release);
+      return;
+    }
     if (_downloading) {
       showToast('Đang tải bản cập nhật OTA...');
       return;
     }
     _downloading = true;
     try {
-      // Check Android "Install unknown apps" permission BEFORE downloading 28+ MB.
-      if (isAndroid) {
-        try {
-          final permStatus = await gFFI
-              .invokeMethodWithResult<String>('ota_ensure_install_permission');
-          if (permStatus == 'need_permission') {
-            showToast(
-                'Hãy bật "Cho phép từ nguồn này" cho RustDesk rồi bấm Cập nhật đè lại.');
-            return;
-          }
-        } catch (_) {}
-      }
-
       await cleanupLeftoverInstallers();
 
-      String? targetDir;
-      if (isAndroid) {
-        targetDir =
-            await gFFI.invokeMethodWithResult<String>('ota_get_cache_dir');
-      } else if (isWindows) {
-        final dir = _windowsOtaDir();
-        if (!await dir.exists()) {
-          await dir.create(recursive: true);
-        }
-        targetDir = dir.path;
+      final dir = _windowsOtaDir();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
       }
-      if (targetDir == null || targetDir.isEmpty) {
-        showToast('Không thể chuẩn bị thư mục tạm OTA.');
-        return;
-      }
+      final targetDir = dir.path;
 
       final finalFileName =
           isAndroid ? 'rustdesk-ota-update.apk' : 'rustdesk-ota-update.exe';
@@ -579,24 +577,8 @@ class GithubOtaUpdater {
           statusText = 'Đang khởi chạy cài đặt đè...';
         });
 
-        if (isAndroid) {
-          final installRes = await gFFI.invokeMethodWithResult<String>(
-              'ota_install_apk', finalPath);
-          closeProgressDialog();
-          if (installRes == 'need_permission') {
-            showToast(
-                'Hãy bật "Cho phép từ nguồn này" cho RustDesk rồi bấm Cập nhật đè lại.');
-          } else if (installRes == 'started') {
-            showToast(
-                'Đang mở trình cài đặt đè — APK sẽ tự xóa sau khi cài xong!');
-          } else {
-            await cleanupLeftoverInstallers();
-            showToast('Không thể mở trình cài đặt APK ($installRes).');
-          }
-        } else if (isWindows) {
-          closeProgressDialog();
-          await _applyWindowsOverwriteAndSelfClean(finalPath, release.tagName);
-        }
+        closeProgressDialog();
+        await _applyWindowsOverwriteAndSelfClean(finalPath, release.tagName);
       } catch (e) {
         debugPrint('OTA download/install failed: $e');
         try {

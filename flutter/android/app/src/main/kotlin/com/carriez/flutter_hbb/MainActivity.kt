@@ -1,23 +1,17 @@
 package com.carriez.flutter_hbb
 
 /**
- * Handle events from flutter
- * Request MediaProjection permission
- *
- * Inspired by [droidVNC-NG] https://github.com/bk138/droidVNC-NG
+ * Handle events from flutter (Android Client-Only Edition)
  */
 
 import ffi.FFI
 
 import android.app.Activity
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.ClipboardManager
 import android.os.Bundle
 import android.os.Build
-import android.os.IBinder
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -29,11 +23,9 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.util.DisplayMetrics
 import androidx.annotation.RequiresApi
-import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import com.hjq.permissions.XXPermissions
@@ -45,7 +37,6 @@ import kotlin.concurrent.thread
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.security.MessageDigest
 
 
 class MainActivity : FlutterActivity() {
@@ -58,10 +49,6 @@ class MainActivity : FlutterActivity() {
 
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
-    private val otaPendingCleanupPrefKey = "ota_pending_apk_cleanup"
-    private val otaCleanupHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val otaCleanupRunnable = Runnable { cleanupOtaApks() }
-    private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
         data class ExportFile(val source: File, val result: MethodChannel.Result) : PendingPicker()
@@ -82,16 +69,8 @@ class MainActivity : FlutterActivity() {
     private var pendingPicker: PendingPicker? = null
     private val documentPicker by lazy { DocumentPicker(this) }
 
-    private var isAudioStart = false
-    private val audioRecordHandle = AudioRecordHandle(this, { false }, { isAudioStart })
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        if (MainService.isReady) {
-            Intent(activity, MainService::class.java).also {
-                bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
-            }
-        }
         flutterMethodChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             channelTag
@@ -108,18 +87,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
-        if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
-            otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
-            otaCleanupHandler.postDelayed(otaCleanupRunnable, 3000L)
-        }
-        val inputPer = InputService.isOpen
-        activity.runOnUiThread {
-            flutterMethodChannel?.invokeMethod(
-                "on_state_changed",
-                mapOf("name" to "input", "value" to inputPer.toString())
-            )
-        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -129,13 +96,6 @@ class MainActivity : FlutterActivity() {
             findViewById<FlutterView>(FlutterActivity.FLUTTER_VIEW_ID)?.requestFocus()
         }
         return super.dispatchKeyEvent(event)
-    }
-
-    private fun requestMediaProjection() {
-        val intent = Intent(this, PermissionRequestTransparentActivity::class.java).apply {
-            action = ACT_REQUEST_MEDIA_PROJECTION
-        }
-        startActivityForResult(intent, REQ_INVOKE_PERMISSION_ACTIVITY_MEDIA_PROJECTION)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -251,9 +211,6 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
-        if (requestCode == REQ_INVOKE_PERMISSION_ACTIVITY_MEDIA_PROJECTION && resultCode == RES_FAILED) {
-            flutterMethodChannel?.invokeMethod("on_media_projection_canceled", null)
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -267,36 +224,12 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
         documentPicker.close()
         Log.e(logTag, "onDestroy")
-        // The process can outlive the UI whenever something keeps it alive:
-        // MainService, or the accessibility InputService on its own. Only the
-        // former gets onTaskRemoved, so close outgoing sessions here too,
-        // otherwise a session survives with no UI left to close it.
-        // `isFinishing` distinguishes the user really leaving from a destroy
-        // for recreation (configuration change, "don't keep activities"),
-        // which must not tear down a live session.
         if (isFinishing) {
             FFI.closeAllSessions()
         }
-        mainService?.let {
-            unbindService(serviceConnection)
-        }
         super.onDestroy()
-    }
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            Log.d(logTag, "onServiceConnected")
-            val binder = service as MainService.LocalBinder
-            mainService = binder.getService()
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            Log.d(logTag, "onServiceDisconnected")
-            mainService = null
-        }
     }
 
     private fun initFlutterChannel(flutterMethodChannel: MethodChannel) {
@@ -304,32 +237,9 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
-                "init_service" -> {
-                    Intent(activity, MainService::class.java).also {
-                        bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
-                    }
-                    if (MainService.isReady) {
-                        result.success(false)
-                        return@setMethodCallHandler
-                    }
-                    requestMediaProjection()
-                    result.success(true)
-                }
-                "start_capture" -> {
-                    mainService?.let {
-                        result.success(it.startCapture())
-                    } ?: let {
-                        result.success(false)
-                    }
-                }
-                "stop_service" -> {
-                    Log.d(logTag, "Stop service")
-                    mainService?.let {
-                        it.destroy()
-                        result.success(true)
-                    } ?: let {
-                        result.success(false)
-                    }
+                "init_service", "start_capture", "stop_service", "check_video_permission" -> {
+                    // Android Client-Only Edition: incoming screen sharing is disabled.
+                    result.success(false)
                 }
                 "check_permission" -> {
                     if (call.arguments is String) {
@@ -354,43 +264,19 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
-                "check_video_permission" -> {
-                    mainService?.let {
-                        result.success(it.checkMediaPermission())
-                    } ?: let {
-                        result.success(false)
-                    }
-                }
                 "check_service" -> {
                     Companion.flutterMethodChannel?.invokeMethod(
                         "on_state_changed",
-                        mapOf("name" to "input", "value" to InputService.isOpen.toString())
+                        mapOf("name" to "input", "value" to "false")
                     )
                     Companion.flutterMethodChannel?.invokeMethod(
                         "on_state_changed",
-                        mapOf("name" to "media", "value" to MainService.isReady.toString())
+                        mapOf("name" to "media", "value" to "false")
                     )
                     result.success(true)
                 }
-                "stop_input" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        InputService.ctx?.disableSelf()
-                    } else {
-                        InputService.ctx = null
-                        Companion.flutterMethodChannel?.invokeMethod(
-                            "on_state_changed",
-                            mapOf("name" to "input", "value" to InputService.isOpen.toString())
-                        )
-                    }
+                "stop_input", "cancel_notification" -> {
                     result.success(true)
-                }
-                "cancel_notification" -> {
-                    if (call.arguments is Int) {
-                        val id = call.arguments as Int
-                        mainService?.cancelNotification(id)
-                    } else {
-                        result.success(true)
-                    }
                 }
                 "enable_soft_keyboard" -> {
                     // https://blog.csdn.net/hanye2020/article/details/105553780
@@ -674,7 +560,7 @@ class MainActivity : FlutterActivity() {
                 GET_VALUE -> {
                     if (call.arguments is String) {
                         if (call.arguments == KEY_IS_SUPPORT_VOICE_CALL) {
-                            result.success(isSupportVoiceCall())
+                            result.success(false)
                         } else {
                             result.error("-1", "No such key", null)
                         }
@@ -682,73 +568,18 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                 }
-                "on_voice_call_started" -> {
-                    onVoiceCallStarted()
-                }
-                "on_voice_call_closed" -> {
-                    onVoiceCallClosed()
-                }
-                "ota_ensure_install_permission" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-                        val permIntent = Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:$packageName")
-                        ).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(permIntent)
-                        result.success("need_permission")
-                    } else {
-                        result.success("granted")
-                    }
-                }
-                "ota_get_cache_dir" -> {
-                    otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
-                    val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
-                    if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
-                        prefs.edit().putBoolean(otaPendingCleanupPrefKey, false).apply()
-                    }
-                    result.success(getOtaCacheDir().absolutePath)
+                "on_voice_call_started", "on_voice_call_closed" -> {
+                    result.success(false)
                 }
                 "ota_cleanup" -> {
-                    otaCleanupHandler.removeCallbacks(otaCleanupRunnable)
                     cleanupOtaApks()
                     result.success(true)
-                }
-                "ota_sha256_file" -> {
-                    val filePath = call.arguments as? String
-                    if (filePath.isNullOrBlank()) {
-                        result.error("invalid_arg", "File path is empty", null)
-                    } else {
-                        thread {
-                            val hash = computeOtaFileSha256(filePath)
-                            runOnUiThread {
-                                result.success(hash)
-                            }
-                        }
-                    }
-                }
-                "ota_install_apk" -> {
-                    val apkPath = call.arguments as? String
-                    if (apkPath.isNullOrBlank()) {
-                        result.error("invalid_arg", "APK path is empty", null)
-                    } else {
-                        result.success(installOtaApk(apkPath))
-                    }
                 }
                 else -> {
                     result.error("-1", "No such method", null)
                 }
             }
         }
-    }
-
-    private fun getOtaCacheDir(): File {
-        val dir = File(cacheDir, "ota")
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
     }
 
     private fun cleanupOtaApks(): Int {
@@ -764,10 +595,6 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
-            if (prefs.getBoolean(otaPendingCleanupPrefKey, false)) {
-                prefs.edit().putBoolean(otaPendingCleanupPrefKey, false).apply()
-            }
             if (deleted > 0) {
                 Log.i(logTag, "OTA cleanup removed $deleted leftover file(s)")
             }
@@ -775,65 +602,6 @@ class MainActivity : FlutterActivity() {
             Log.w(logTag, "OTA cleanup failed: ${e.message}")
         }
         return deleted
-    }
-
-    private fun computeOtaFileSha256(filePath: String): String {
-        return try {
-            val otaRoot = getOtaCacheDir().canonicalFile
-            val target = File(filePath).canonicalFile
-            if (!target.isFile || !target.path.startsWith(otaRoot.path + File.separator)) {
-                return ""
-            }
-            val digest = MessageDigest.getInstance("SHA-256")
-            FileInputStream(target).use { input ->
-                val buf = ByteArray(65536)
-                var read: Int
-                while (input.read(buf).also { read = it } != -1) {
-                    digest.update(buf, 0, read)
-                }
-            }
-            digest.digest().joinToString("") { "%02x".format(it) }
-        } catch (e: Exception) {
-            Log.e(logTag, "Failed to compute OTA SHA-256: ${e.message}", e)
-            ""
-        }
-    }
-
-    private fun installOtaApk(apkPath: String): String {
-        return try {
-            val otaRoot = getOtaCacheDir().canonicalFile
-            val apkFile = File(apkPath).canonicalFile
-            if (!apkFile.isFile || !apkFile.path.startsWith(otaRoot.path + File.separator)) {
-                return "invalid_file"
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(permIntent)
-                return "need_permission"
-            }
-            val uri = FileProvider.getUriForFile(
-                this,
-                "$packageName.ota.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val prefs = getSharedPreferences(KEY_SHARED_PREFERENCES, MODE_PRIVATE)
-            prefs.edit().putBoolean(otaPendingCleanupPrefKey, true).apply()
-            startActivity(installIntent)
-            "started"
-        } catch (e: Exception) {
-            Log.e(logTag, "Failed to install OTA APK: ${e.message}", e)
-            "error:${e.message}"
-        }
     }
 
     private fun canonicalAppScopedFile(path: String): File? {
@@ -1137,56 +905,11 @@ class MainActivity : FlutterActivity() {
         FFI.setCodecInfo(result.toString())
     }
 
-    private fun onVoiceCallStarted() {
-        var ok = false
-        mainService?.let {
-            ok = it.onVoiceCallStarted()
-        } ?: let {
-            isAudioStart = true
-            ok = audioRecordHandle.onVoiceCallStarted(null)
-        }
-        if (!ok) {
-            // Rarely happens, So we just add log and msgbox here.
-            Log.e(logTag, "onVoiceCallStarted fail")
-            flutterMethodChannel?.invokeMethod("msgbox", mapOf(
-                "type" to "custom-nook-nocancel-hasclose-error",
-                "title" to "Voice call",
-                "text" to audioRecordHandle.getVoiceCallStartError()))
-        } else {
-            Log.d(logTag, "onVoiceCallStarted success")
-        }
-    }
-
-    private fun onVoiceCallClosed() {
-        var ok = false
-        mainService?.let {
-            ok = it.onVoiceCallClosed()
-        } ?: let {
-            isAudioStart = false
-            ok = audioRecordHandle.onVoiceCallClosed(null)
-        }
-        if (!ok) {
-            // Rarely happens, So we just add log and msgbox here.
-            Log.e(logTag, "onVoiceCallClosed fail")
-            flutterMethodChannel?.invokeMethod("msgbox", mapOf(
-                "type" to "custom-nook-nocancel-hasclose-error",
-                "title" to "Voice call",
-                "text" to "Failed to stop voice call."))
-        } else {
-            Log.d(logTag, "onVoiceCallClosed success")
-        }
-    }
-
     override fun onStop() {
         super.onStop()
-        val disableFloatingWindow = FFI.getLocalOption("disable-floating-window") == "Y"
-        if (!disableFloatingWindow && MainService.isReady) {
-            startService(Intent(this, FloatingWindowService::class.java))
-        }
     }
 
     override fun onStart() {
         super.onStart()
-        stopService(Intent(this, FloatingWindowService::class.java))
     }
 }
