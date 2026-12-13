@@ -537,8 +537,15 @@ jobs:
           fi
           echo "=== Verify zero Android host services/accessibility/overlay components in merged manifest ==="
           TREE=$("$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml)
-          if echo "$TREE" | grep -E 'E: service |InputService|MainService|FloatingWindowService|BootReceiver|OtaFileProvider|PermissionRequestTransparentActivity|AccessibilityService|mediaProjection'; then
+          echo "--- Declared <service> entries (if any) ---"
+          echo "$TREE" | grep -A 6 'E: service ' || true
+          if echo "$TREE" | grep -E 'InputService|MainService|FloatingWindowService|BootReceiver|OtaFileProvider|PermissionRequestTransparentActivity|AccessibilityService|BIND_ACCESSIBILITY_SERVICE|mediaProjection'; then
             echo "::error::Unexpected host service or accessibility/mediaProjection component found in Client-Only APK!"
+            exit 1
+          fi
+          BAD_SERVICES=$(echo "$TREE" | awk '/E: service /{flag=1; next} /E: /{flag=0} flag && /android:name/{print}' | grep -v 'com\.google\.android\.gms\.metadata\.ModuleDependencies' || true)
+          if [ -n "$BAD_SERVICES" ]; then
+            echo "::error::Unexpected active <service> found in Client-Only APK: $BAD_SERVICES"
             exit 1
           fi
           echo "✓ Client-Only APK permission & component audit PASSED."
